@@ -22,26 +22,6 @@ def _synthetic_methyl(seed=0, A=2000.0, t2_a=120.0, t2_b=15.0,
     return x, y, dict(A=A, t2_a=t2_a, t2_b=t2_b)
 
 
-# ---------- equation ----------
-
-class TestBiexpDecay:
-
-    def test_returns_half_a_times_sum_of_components(self):
-        from fit_methyl_T2 import biexp_decay
-
-        x = np.array([0.0, 10.0, 50.0])
-        y = biexp_decay(x, A=200.0, t2_a=80.0, t2_b=10.0)
-        expected = 0.5 * 200.0 * (np.exp(-x / 80.0) + np.exp(-x / 10.0))
-        np.testing.assert_allclose(y, expected, rtol=1e-12)
-
-    def test_at_t_zero_equals_A(self):
-        """At t=0, both exponentials = 1, so I(0) = 0.5*A*(1+1) = A."""
-        from fit_methyl_T2 import biexp_decay
-
-        for A in (1.0, 100.0, 1e6):
-            assert biexp_decay(0.0, A, 100.0, 20.0) == pytest.approx(A)
-
-
 # ---------- fit recovery ----------
 
 class TestFitRecovery:

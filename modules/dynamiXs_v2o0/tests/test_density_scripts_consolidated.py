@@ -30,7 +30,7 @@ def test_the_analysis_takes_its_physics_from_the_shared_module(name):
     imports = {alias.name for node in tree.body if isinstance(node, ast.ImportFrom)
                and node.module == 'dynamiXs_density_functions.spectral_density_physics'
                for alias in node.names}
-    assert {'spectral_density', 'reduced_spectral_density_errors',
+    assert {'reduced_spectral_density_errors',
             'relaxation_deviations', 'overall_correlation_time'} <= imports
 
 

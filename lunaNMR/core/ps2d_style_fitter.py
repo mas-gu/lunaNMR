@@ -64,7 +64,6 @@ else:
 
 
 SQRT_2 = 1.4142135624  
-SQRT_2PI = np.sqrt(2.0 * np.pi)
 SQRT_8LN2 = np.sqrt(8.0 * np.log(2.0))
 
 # Levenberg-Marquardt parameters
@@ -77,7 +76,6 @@ NDONE = 2                 # Accepted steps within CONV_TOL needed to call it con
 SLOW_PROGRESS_TOL = 1e-5 # Slow progress threshold: Δχ²/χ² < 1e-5 (0.001%)
 SLOW_PROGRESS_LIMIT = 15 # Exit after 15 consecutive slow-progress iterations
 STAGNATION_LIMIT = 150   # Give up after this many consecutive rejected steps
-PROGRESS_PRINT_INTERVAL = 200  # Print progress every N iterations (was 50)
 
 # Derivative step multiplier for numerical derivatives
 # Relative step: param * (DERIV_STEP_MULTIPLIER - 1) ≈ param * 1e-5
@@ -550,7 +548,8 @@ class Ps2dStyleLevenbergMarquardt:
                 lam *= self.lambda_down  # Decrease damping
                 stagnant_iterations = 0  # Reset stagnation counter
 
-                if abs(chi2_new - chi2) < max(self.tol, self.tol * chi2):
+                # Relative convergence on normalized data (tiny 1e-12 floor for noiseless fits)
+                if abs(chi2_new - chi2) < max(1e-12, self.tol * chi2):
                     done_count += 1
                 else:
                     done_count = 0

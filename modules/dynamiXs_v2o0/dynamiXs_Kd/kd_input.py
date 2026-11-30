@@ -9,7 +9,7 @@ import re
 import numpy as np
 import pandas as pd
 
-from kd_models import compute_csp, REF_MAX_RATIO, reference_usable
+from kd_models import compute_csp, REF_MAX_RATIO, reference_usable  # noqa: F401
 
 
 
@@ -34,13 +34,16 @@ def _to_point(label):
     s = str(label).strip()
     if '_' not in s:
         try:
-            return float(s.replace('o', '.'))
+            val = float(s.lower().replace('o', '.'))
+            if math.isfinite(val):
+                return val
         except (ValueError, TypeError):
             pass
-    match = re.search(r'(\d+(?:[o.]\d+)?)(?:_\d+)?$', s)
+    match = re.search(r'(\d+(?:[o.]\d+)?)(?:_\d+)?$', s, re.IGNORECASE)
     if match:
         try:
-            return float(match.group(1).replace('o', '.'))
+            val = float(match.group(1).lower().replace('o', '.'))
+            return val if math.isfinite(val) else None
         except ValueError:
             return None
     return None

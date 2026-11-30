@@ -120,19 +120,21 @@ def reduced_spectral_density_errors(r1, r1_err, r2, r2_err, noe, noe_err, d, c):
     return j0_err, jwn_err, jwh_err
 
 
-def relaxation_deviations(s2, te, rex, t1, t2, noe, tc, d, c, omega_h_j, omega_h_rad, omega_n_abs):
+def relaxation_deviations(s2, te, rex, t1, t2, noe, tc, d, c, omega_h_rad, omega_n_rad):
     """Relative deviations of the predicted T1, T2 and (when measured) NOE from the
     measured ones, at fixed tc - one field's share of a model-free fit's objective.
 
-    J(wH) is evaluated at `omega_h_j` (0.87 wH in the 0.87 variants); J(wH +/- wN) at the
-    true frequencies. The NOE is predicted from the T1 the model predicts, so the
-    prediction depends on the parameters alone.
+    Exact Abragam / Lipari-Szabo forward equations: J(wH) is evaluated at the true proton
+    Larmor frequency `omega_h_rad`, and `omega_n_rad` MUST carry its physical sign
+    (negative for 15N because gamma_N < 0) so that double-quantum |wH + wN| = |wH| - |wN|
+    and zero-quantum |wH - wN| = |wH| + |wN| are not swapped. The NOE is predicted from
+    the T1 the model predicts, so the prediction depends on the parameters alone.
     """
     gammaHN = GAMMA_H / GAMMA_N
-    jH = spectral_density(s2, tc, te, omega_h_j)
-    jN = spectral_density(s2, tc, te, omega_n_abs)
-    jHpN = spectral_density(s2, tc, te, omega_h_rad + omega_n_abs)
-    jHmN = spectral_density(s2, tc, te, omega_h_rad - omega_n_abs)
+    jH = spectral_density(s2, tc, te, omega_h_rad)
+    jN = spectral_density(s2, tc, te, omega_n_rad)
+    jHpN = spectral_density(s2, tc, te, omega_h_rad + omega_n_rad)
+    jHmN = spectral_density(s2, tc, te, omega_h_rad - omega_n_rad)
     j0 = spectral_density(s2, tc, te, 0.0)
 
     r1_calc = (d / 4.0) * (3*jN + 6*jHpN + jHmN) + c * jN

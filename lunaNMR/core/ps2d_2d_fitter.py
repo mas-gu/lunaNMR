@@ -1404,11 +1404,13 @@ class Ps2dMultiPeakFitter2D:
 
             if denominator > 0:
                 correlation = numerator / denominator
-                r_squared = correlation ** 2  # Square to get R² (0-1 scale)
+                # Anti-correlated (inverted) fits must never score positive R²
+                r_squared = correlation ** 2 if correlation > 0 else 0.0
             else:
-                r_squared = 1.0  # No variance = perfect match
+                # Zero/flat fit only matches flat data; against a real peak it is 0.0
+                r_squared = 1.0 if np.allclose(y_flat_masked, y_fit_masked) else 0.0
         else:
-            r_squared = 1.0  # Single point = perfect match
+            r_squared = 0.0
 
         # Pragmatic success criterion for 2D multi-peak fitting:
         # Accept result if ANY of:

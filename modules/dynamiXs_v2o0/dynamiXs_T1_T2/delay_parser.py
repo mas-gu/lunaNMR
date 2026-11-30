@@ -1,6 +1,7 @@
 # ABOUTME: Shared delay-column header parser for the dynamiXs relaxation fitters.
 # ABOUTME: Turns a spectrum-name / matrix column header into a delay value in ms.
 
+import math
 import re
 
 # Trailing numeric token, an optional unit (ms/s/us), and an optional repeat-acquisition
@@ -32,7 +33,7 @@ def parse_delay_column(col_name):
 
     tail = _DELAY_TAIL.search(col_str)
     if tail:
-        num_part = tail.group(1).replace("o", ".")
+        num_part = tail.group(1).lower().replace("o", ".")
         try:
             value = float(num_part)
         except ValueError:
@@ -56,7 +57,8 @@ def parse_delay_column(col_name):
         return value
 
     try:
-        return float(col_str)
+        val = float(col_str)
+        return val if math.isfinite(val) else None
     except ValueError:
         return None
 

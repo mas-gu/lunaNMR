@@ -34,7 +34,7 @@ from dynamiXs_density_functions.model_free_search import (
     DUAL_FIELD_STARTS, S2_BOUNDS, TE_BOUNDS, REX_BOUNDS, TE_SCALE, best_least_squares)
 
 from dynamiXs_density_functions.spectral_density_physics import (
-    spectral_density, omega_h, omega_n, dipolar_constant, csa_constant,
+    omega_h, omega_n, dipolar_constant, csa_constant,
     reduced_spectral_densities, reduced_spectral_density_errors, relaxation_deviations,
     overall_correlation_time, monte_carlo_rng)
 from residue_order import residue_axis_positions, residue_sort_key
@@ -133,10 +133,6 @@ class DualFieldSpectralDensityAnalysis:
         col, values = self.jwh_column, j_results[f'Field{field}']
         return {f'{col}_f{field}': values[col], f'{col}_f{field}_err': values[f'{col}_err']}
 
-    def calculate_isotropic_spectral_density(self, s2, tc, te, omega):
-        """J(w) of the Lipari-Szabo model-free form"""
-        return spectral_density(s2, tc, te, omega)
-    
     def estimate_overall_correlation_time(self, r1_data1, r2_data1, r1_data2, r2_data2):
         """
         Estimate overall correlation time from dual-field R1/R2 data
@@ -152,9 +148,8 @@ class DualFieldSpectralDensityAnalysis:
         return relaxation_deviations(s2, te, rex, t1, t2, noe, tc_fixed,
                                      getattr(self, f'field{field}_d_factor'),
                                      getattr(self, f'field{field}_c_factor'),
-                                     getattr(self, f'field{field}_omegaH_eff'),
                                      getattr(self, f'field{field}_omegaH'),
-                                     abs(getattr(self, f'field{field}_omegaN')))
+                                     getattr(self, f'field{field}_omegaN'))
 
     def _fit_dual_field_dataset(self, r1_f1, r2_f1, noe_f1, r1_f2, r2_f2, noe_f2, tc_fixed, niter):
         """

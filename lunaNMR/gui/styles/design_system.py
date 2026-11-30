@@ -48,9 +48,6 @@ SECONDARY_TEXT = "#8E8E93"  # Secondary/help text
 DISABLED_TEXT = "#C7C7CC"  # Disabled states
 """Disabled text color. Use for inactive or disabled UI elements."""
 
-LABEL_TEXT = "#1C1C1E"  # Label text
-"""Label text color. Same as primary text for consistency."""
-
 
 # BUTTON COLORS - PRIMARY ACTIONS
 # For main actions (Load Data, Fit All Peaks, Start Integration)
@@ -116,16 +113,6 @@ NEGATIVE_CONTOUR_COLOR = "#E8554E"  # Negative peaks in a colourmapped spectrum
 Views that draw a spectrum in one colour keep that colour and rely on the dashing."""
 
 
-# BORDER & SEPARATOR COLORS
-# Subtle divisions and boundaries
-
-BORDER_COLOR = "#D1D1D6"  # Light grey borders
-"""Border color. Use for widget borders and boundaries."""
-
-SEPARATOR_COLOR = "#E5E5EA"  # Separators and dividers
-"""Separator color. Use for dividing lines and section breaks."""
-
-
 # CORNER RADIUS VALUES
 # Different radii for different UI element types to establish hierarchy
 
@@ -182,18 +169,8 @@ FONT_SIZE_BODY = 10  # Standard UI text, buttons
 FONT_SIZE_SMALL = 9  # Help text, secondary info
 """Small text font size (9pt). For help text and secondary info."""
 
-FONT_SIZE_TINY = 8  # Metadata, annotations
-"""Tiny text font size (8pt). For metadata and annotations."""
-
 FONT_SIZE_MONOSPACE = 10  # Data display, code output
 """Monospace font size (10pt). For data and code display."""
-
-# Font Weights (Qt weights: Light=25, Normal=50, DemiBold=63, Bold=75, Black=87)
-FONT_WEIGHT_REGULAR = 50  # Normal weight
-"""Regular font weight. For standard text."""
-
-FONT_WEIGHT_BOLD = 75  # Bold weight
-"""Bold font weight. For headers and emphasis."""
 
 
 # BUTTON SIZING
@@ -203,28 +180,7 @@ FONT_WEIGHT_BOLD = 75  # Bold weight
 BUTTON_WIDTH_ICON = 36  # Icon-only buttons
 """Icon button width (36px). For single icon buttons."""
 
-BUTTON_WIDTH_COMPACT = 32  # Compact navigation buttons
-"""Compact button width (32px). For navigation arrows."""
-
-BUTTON_WIDTH_SMALL = 60  # Small action buttons
-"""Small button width (60px). For small action buttons."""
-
-BUTTON_WIDTH_STANDARD = 80  # Standard action buttons
-"""Standard button width (80px). For common actions."""
-
-BUTTON_WIDTH_MEDIUM = 100  # Medium action buttons
-"""Medium button width (100px). For important actions."""
-
-BUTTON_WIDTH_LARGE = 180  # Large primary action buttons
-"""Large button width (180px). For main actions."""
-
-BUTTON_WIDTH_DIALOG = 120  # Dialog buttons (OK, Cancel)
-"""Dialog button width (120px). For modal dialog buttons."""
-
 # Button heights
-BUTTON_HEIGHT_STANDARD = 28  # Standard button height
-"""Standard button height (28px). Default for most buttons."""
-
 BUTTON_HEIGHT_DIALOG = 40  # Dialog button height
 """Dialog button height (40px). For modal dialog buttons."""
 

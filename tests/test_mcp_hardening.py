@@ -73,7 +73,7 @@ class TestResidueNamesAreNeverFilePaths:
         (decoy / "decoy.txt").write_text("DECOY_CONTENT\n")
         monkeypatch.chdir(decoy)
         started = call_tool(root, "kd_fit", {**KD, "out": "run", "residues": ["decoy.txt"]})
-        assert started["ok"] is True
+        assert started["ok"] is (started["status"] != "failed")
         deadline = 120
         status = None
         for _ in range(deadline):
@@ -164,7 +164,7 @@ class TestHostileJobRecords:
             {"kind": "kd", "args": [], "pid": finished.pid, "started": 1.0}))
         (root / "b" / "mcp_job" / "result.json").write_text(json.dumps({"finished": 2.0}))
         summary = call_tool(root, "job_status", {"job": "b"})
-        assert summary["ok"] is True
+        assert summary["ok"] is False
         assert summary["status"] == "failed"
 
     def test_a_second_start_on_the_same_output_folder_is_refused_not_a_crash(self, root):

@@ -18,15 +18,93 @@ import numpy as np
 import pandas as pd
 
 import os
-import sys
 
 from lunaNMR.utils.output_manager import log_info, log_warning, log_error
 
-try:
-    import nmrglue as ng
-except ImportError:
-    print("Error: nmrglue not installed. Install with: pip install nmrglue")
-    sys.exit(1)
+import nmrglue as ng
+
+BRUKER_PDATA_NAMES = (
+    '2rr', '2ri', '2ir', '2ii', '1r', '1i',
+    '3rrr', '3rri', '3rir', '3rii', '3irr', '3iri', '3iir', '3iii'
+)
+
+
+def detect_nmr_format(file_path):
+    """Detect NMR file format from a path.
+
+    Returns one of:
+        'bruker_pdata': Bruker processed data (2rr, 2ri, 2ir, 2ii, 1r, 1i, ...)
+        'sparky':       SPARKY processed spectrum (.ucsf)
+        'varian':       Varian/Agilent data (fid + procpar inside *.fid/ or a directory)
+        'pipe':         NMRPipe format (.ft, .ft2, .pipe, default)
+    """
+    path = str(file_path)
+    basename = os.path.basename(path)
+
+    if basename in BRUKER_PDATA_NAMES:
+        return 'bruker_pdata'
+
+    ext = os.path.splitext(basename)[1].lower()
+    if ext == '.ucsf':
+        return 'sparky'
+
+    if os.path.isdir(path) and os.path.isfile(os.path.join(path, 'fid')) and os.path.isfile(os.path.join(path, 'procpar')):
+        return 'varian'
+    if basename == 'fid' and os.path.isfile(os.path.join(os.path.dirname(path), 'procpar')):
+        return 'varian'
+
+    return 'pipe'
+
+
+def _build_ppm_unit_converters(nmr_dict, nmr_data, nmr_format):
+    """Build (uc_f1, uc_f2) nmrglue unit converters for a loaded 2D spectrum."""
+    if nmr_format == 'bruker':
+        udic = ng.bruker.guess_udic(nmr_dict, nmr_data, strip_fake=True)
+        uc_f1 = ng.fileiobase.uc_from_udic(udic, dim=0)
+        uc_f2 = ng.fileiobase.uc_from_udic(udic, dim=1)
+    elif nmr_format == 'sparky':
+        uc_f1 = ng.sparky.make_uc(nmr_dict, nmr_data, dim=0)
+        uc_f2 = ng.sparky.make_uc(nmr_dict, nmr_data, dim=1)
+    elif nmr_format == 'varian':
+        udic = ng.varian.guess_udic(nmr_dict, nmr_data)
+        uc_f1 = ng.fileiobase.uc_from_udic(udic, dim=0)
+        uc_f2 = ng.fileiobase.uc_from_udic(udic, dim=1)
+    else:
+        uc_f1 = ng.pipe.make_uc(nmr_dict, nmr_data, dim=0)
+        uc_f2 = ng.pipe.make_uc(nmr_dict, nmr_data, dim=1)
+    return uc_f1, uc_f2
+
+
+def read_nmr_2d(file_path):
+    """Read a 2D NMR spectrum (NMRPipe, Bruker pdata, SPARKY .ucsf, or Varian .fid).
+
+    Returns (dic, data, uc_f1, uc_f2, fmt) where `data` is a real numpy array and
+    `fmt` is one of ('bruker', 'sparky', 'varian', 'pipe').
+    """
+    path = str(file_path)
+    file_format = detect_nmr_format(path)
+
+    if file_format == 'bruker_pdata':
+        pdata_dir = os.path.dirname(path)
+        dic, data = ng.bruker.read_pdata(dir=pdata_dir)
+        fmt = 'bruker'
+    elif file_format == 'sparky':
+        dic, data = ng.sparky.read(path)
+        fmt = 'sparky'
+    elif file_format == 'varian':
+        varian_dir = path if os.path.isdir(path) else os.path.dirname(path)
+        dic, data = ng.varian.read(dir=varian_dir)
+        fmt = 'varian'
+    else:
+        dic, data = ng.pipe.read(path)
+        fmt = 'pipe'
+
+    data = np.asarray(data)
+    if np.iscomplexobj(data):
+        data = np.real(data)
+
+    uc_f1, uc_f2 = _build_ppm_unit_converters(dic, data, fmt)
+    return dic, data, uc_f1, uc_f2, fmt
 
 class InPlaceAdvancedNMRIntegrator:
     def __init__(self):
@@ -56,23 +134,8 @@ class InPlaceAdvancedNMRIntegrator:
         }
 
     def _detect_nmr_format(self, file_path):
-        """Detect NMR file format from file path.
-
-        Returns:
-            'bruker_pdata': Bruker processed data (2rr, 2ri, 2ir, 2ii, 1r, 1i)
-            'pipe': NMRPipe format (.ft, .ft2, .pipe, etc.)
-        """
-        basename = os.path.basename(file_path)
-
-        # Bruker processed data files (no extension, specific names)
-        bruker_pdata_names = (
-            '2rr', '2ri', '2ir', '2ii', '1r', '1i',
-            '3rrr', '3rri', '3rir', '3rii', '3irr', '3iri', '3iir', '3iii'
-        )
-        if basename in bruker_pdata_names:
-            return 'bruker_pdata'
-
-        return 'pipe'
+        """Detect NMR file format from file path."""
+        return detect_nmr_format(file_path)
 
     def load_data(self, peak_list_file, nmr_file):
         """Load peak list and NMR data"""
@@ -85,21 +148,12 @@ class InPlaceAdvancedNMRIntegrator:
             return False
 
         try:
-            file_format = self._detect_nmr_format(nmr_file)
+            self.nmr_dict, self.nmr_data, uc_f1, uc_f2, self._nmr_format = read_nmr_2d(nmr_file)
+            log_info(f"Loaded {self._nmr_format} NMR data: {self.nmr_data.shape} from {nmr_file}")
 
-            if file_format == 'bruker_pdata':
-                # Bruker processed data - use parent directory
-                pdata_dir = os.path.dirname(nmr_file)
-                self.nmr_dict, self.nmr_data = ng.bruker.read_pdata(dir=pdata_dir)
-                self._nmr_format = 'bruker'
-                log_info(f"Loaded Bruker pdata: {self.nmr_data.shape} from {pdata_dir}")
-            else:
-                # NMRPipe format (default)
-                self.nmr_dict, self.nmr_data = ng.pipe.read(nmr_file)
-                self._nmr_format = 'pipe'
-                log_info(f"Loaded NMR data: {self.nmr_data.shape} from {nmr_file}")
-
-            self._calculate_ppm_axes()
+            self.ppm_y_axis = uc_f1.ppm_scale()
+            self.ppm_x_axis = uc_f2.ppm_scale()
+            self._using_fallback_ppm_axes = False
 
             self._estimate_noise_level()
 
@@ -112,17 +166,7 @@ class InPlaceAdvancedNMRIntegrator:
         """Calculate proper PPM axes using nmrglue's built-in conversion"""
         try:
             nmr_format = getattr(self, '_nmr_format', 'pipe')
-
-            if nmr_format == 'bruker':
-                # Bruker: use universal dictionary approach
-                # strip_fake=True is required for processed data to get correct SW from procs
-                udic = ng.bruker.guess_udic(self.nmr_dict, self.nmr_data, strip_fake=True)
-                uc_f2 = ng.fileiobase.uc_from_udic(udic, dim=1)  # F2 / 1H
-                uc_f1 = ng.fileiobase.uc_from_udic(udic, dim=0)  # F1 / 15N/13C
-            else:
-                # NMRPipe: use pipe-specific conversion
-                uc_f2 = ng.pipe.make_uc(self.nmr_dict, self.nmr_data, dim=1)  # F2 dimension (1H)
-                uc_f1 = ng.pipe.make_uc(self.nmr_dict, self.nmr_data, dim=0)  # F1 dimension (15N/13C)
+            uc_f1, uc_f2 = _build_ppm_unit_converters(self.nmr_dict, self.nmr_data, nmr_format)
 
             f2_ppm_scale = uc_f2.ppm_scale()
             f1_ppm_scale = uc_f1.ppm_scale()

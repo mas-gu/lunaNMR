@@ -11,7 +11,6 @@ def test_the_parameter_manager_carries_none():
     from lunaNMR.utils.parameter_manager import NMRParameterManager
     manager = NMRParameterManager()
     assert 'noise_threshold' not in manager.parameter_definitions
-    assert 'noise_threshold' not in manager.get_parameter_summary()
     assert 'noise_threshold' not in manager.get_integrator_parameters()['detection_params']
 
 

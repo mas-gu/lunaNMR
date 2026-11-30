@@ -30,14 +30,6 @@ except ImportError:  # imported as dynamiXs_T1_T2.fit_methyl_T2 (parent dir on p
     from dynamiXs_T1_T2.fit_Tx_NMRRE import json_safe, measured_points, results_file_from_json
 
 
-def biexp_decay(x, A, t2_a, t2_b):
-    """Methyl bi-exponential T2 decay (shared amplitude, equal-weight 0.5).
-
-    I(t) = 0.5 * A * (exp(-t/t2_a) + exp(-t/t2_b))
-    """
-    return 0.5 * A * (np.exp(-x / t2_a) + np.exp(-x / t2_b))
-
-
 def biexp_decay_avg(x, A, T2_avg, dT2, t2_floor=T2_LOWER_BOUND_MS):
     """Equivalent bi-exp model in (T2_avg, dT2) coordinates.
 

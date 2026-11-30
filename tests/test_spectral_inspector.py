@@ -652,20 +652,6 @@ class TestPerSpectrumContour:
         assert spec.contour_min_level == pytest.approx(0.05)
         assert spec.contour_increment == pytest.approx(1.3)
 
-    def test_update_spectrum_contour(self):
-        insp, s1, s2 = self._make_inspector()
-        insp._update_spectrum_contour(s1.spectrum_id, 15, 0.03, 1.5)
-        assert s1.contour_levels == 15
-        assert s1.contour_min_level == pytest.approx(0.03)
-        assert s1.contour_increment == pytest.approx(1.5)
-        # s2 unchanged
-        assert s2.contour_levels == 10
-
-    def test_update_spectrum_contour_nonexistent_is_noop(self):
-        insp, s1, s2 = self._make_inspector()
-        insp._update_spectrum_contour('bad-id', 5, 1.0, 2.0)  # no error raised
-        assert s1.contour_levels == 10
-
     def test_apply_all_contour_updates_all_spectra(self):
         insp, s1, s2 = self._make_inspector()
         insp._on_contour_update_requested(20, 0.08, 1.6)

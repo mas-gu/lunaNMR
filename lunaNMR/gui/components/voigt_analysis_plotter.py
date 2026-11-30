@@ -254,11 +254,6 @@ class VoigtAnalysisPlotter(MatplotlibMultiAxesWidget):
         self.show_individual_peaks = visible
         self.refresh_plot()
 
-    def toggle_peak_labels(self, visible):
-        """Toggle 3D peak assignment labels visibility"""
-        self.show_peak_labels = visible
-        self.refresh_plot()
-
     def toggle_residuals(self, visible):
         """Toggle residuals layer visibility"""
         self.show_residuals = visible
@@ -291,15 +286,6 @@ class VoigtAnalysisPlotter(MatplotlibMultiAxesWidget):
             self._peak_color_map[assignment] = len(self._peak_color_map)
         color_idx = self._peak_color_map[assignment] % len(colors)
         return colors[color_idx]
-
-    def set_intensity_scale(self, scale_percent):
-        """Set intensity scale factor from percentage (50-200%)
-
-        Args:
-            scale_percent: Scale as percentage (100 = normal, 50 = half, 200 = double)
-        """
-        self.intensity_scale_factor = scale_percent / 100.0
-        self.apply_intensity_scale(self.intensity_scale_factor)
 
     def set_color_scheme(self, scheme_name):
         """Set color scheme for 3D plots

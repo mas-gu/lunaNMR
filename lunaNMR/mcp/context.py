@@ -24,7 +24,7 @@ class ToolContext:
 
     def job_envelope(self, status):
         status['job'] = str(self.root.relative(status['job']))
-        return result({'ok': True, **status})
+        return result({'ok': status.get('status') != 'failed', **status})
 
     async def run(self, args):
         return result(await cli_call.run_cli(args))

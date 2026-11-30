@@ -22,8 +22,7 @@ from .data_validation import (
     validate_relaxation_rates,
     validate_field_consistency,
     check_minimum_residue_count,
-    generate_validation_report,
-    filter_invalid_residues
+    generate_validation_report
 )
 
 from .fitting_wrapper import (
@@ -48,7 +47,6 @@ __all__ = [
     'validate_field_consistency',
     'check_minimum_residue_count',
     'generate_validation_report',
-    'filter_invalid_residues',
 
     # Fitting wrappers
     'run_t1_fitting',

@@ -30,7 +30,7 @@ from dynamiXs_density_functions.model_free_search import (
     SINGLE_FIELD_STARTS, S2_BOUNDS, TE_BOUNDS, REX_BOUNDS, TE_SCALE, best_least_squares)
 
 from dynamiXs_density_functions.spectral_density_physics import (
-    spectral_density, omega_h, omega_n, dipolar_constant, csa_constant,
+    omega_h, omega_n, dipolar_constant, csa_constant,
     reduced_spectral_densities, reduced_spectral_density_errors, relaxation_deviations,
     overall_correlation_time, monte_carlo_rng)
 
@@ -97,10 +97,6 @@ class ReducedSpectralDensityAnalysis:
         """Calculate CSA constant"""
         return csa_constant(self.omegaN, self.csaN)
     
-    def calculate_isotropic_spectral_density(self, s2, tc, te, omega):
-        """J(w) of the Lipari-Szabo model-free form"""
-        return spectral_density(s2, tc, te, omega)
-    
     def estimate_overall_correlation_time(self, r1_array, r2_array):
         """Overall correlation time from R1/R2 data by the Fushman method"""
         return overall_correlation_time(r1_array, r2_array, abs(self.omegaN))
@@ -110,7 +106,7 @@ class ReducedSpectralDensityAnalysis:
         measured ones, at fixed tc - the fit's objective, summed in squares."""
         return relaxation_deviations(s2, te, rex, t1, t2, noe, tc_fixed,
                                      self.d_factor, self.c_factor,
-                                     self.omegaH_eff, self.omegaH, abs(self.omegaN))
+                                     self.omegaH, self.omegaN)
 
     def _fit_single_dataset(self, r1, r2, noe, tc_fixed, niter):
         """Fit S2, te and Rex for one residue at fixed tc.

@@ -271,17 +271,3 @@ def write_series_csv(table, path, value='height'):
         handle.write('\n'.join(lines) + '\n')
 
     return path
-
-
-def series_matrix(table, value='height'):
-    """Pivot a series table into (assignments, matrix[peak, point])."""
-    assignments = sorted({r['assignment'] for r in table},
-                         key=lambda a: (a is None, a))
-    points = sorted({r['point'] for r in table})
-
-    matrix = np.full((len(assignments), len(points)), np.nan)
-    for row in table:
-        matrix[assignments.index(row['assignment']), points.index(row['point'])] = (
-            np.nan if row[value] is None else row[value])
-
-    return assignments, matrix

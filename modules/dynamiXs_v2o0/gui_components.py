@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
     QComboBox, QSpinBox, QDoubleSpinBox,
     QFileDialog, QMessageBox, QApplication, QInputDialog
 )
-from PySide6.QtCore import Signal
 from PySide6.QtGui import QFont
 
 from constants import (
@@ -93,8 +92,6 @@ class CollapsibleGroupBox(QFrame):
     This component creates a frame with a header label and optional
     collapse/expand functionality.
     """
-
-    collapsed_changed = Signal(bool)
 
     def __init__(
         self,
@@ -174,14 +171,6 @@ class CollapsibleGroupBox(QFrame):
         """Get the header widget if it exists."""
         return getattr(self, '_header', None)
 
-    def add_widget(self, widget: QWidget):
-        """Add a widget to the content area."""
-        self._content_layout.addWidget(widget)
-
-    def add_layout(self, layout):
-        """Add a layout to the content area."""
-        self._content_layout.addLayout(layout)
-
     def add_header_widget(self, widget: QWidget):
         """Add a widget to the header area (e.g., MHz input)."""
         if hasattr(self, '_header'):
@@ -197,11 +186,6 @@ class CollapsibleGroupBox(QFrame):
             self._content.setVisible(not collapsed)
             if hasattr(self, '_collapse_btn'):
                 self._collapse_btn.setText("▶" if collapsed else "▼")
-            self.collapsed_changed.emit(collapsed)
-
-    def is_collapsed(self) -> bool:
-        """Check if the group is collapsed."""
-        return self._collapsed
 
     def _toggle_collapse(self):
         """Toggle the collapsed state."""

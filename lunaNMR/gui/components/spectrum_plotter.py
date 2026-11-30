@@ -522,23 +522,6 @@ class SpectrumPlotter(MatplotlibWidget):
                 )
                 self.ax.add_patch(selector_ellipse)
 
-    def highlight_peak(self, peak_x, peak_y, highlight_color='yellow', radius=0.1):
-        """
-        Highlight a specific peak with a colored circle.
-
-        Args:
-            peak_x: X coordinate (ppm)
-            peak_y: Y coordinate (ppm)
-            highlight_color: Color for highlight circle
-            radius: Radius of highlight circle (ppm units)
-        """
-        from matplotlib.patches import Circle
-
-        circle = Circle((peak_x, peak_y), radius,
-                       color=highlight_color, alpha=0.3, zorder=10)
-        self.ax.add_patch(circle)
-        self.canvas.draw()
-
     def set_zoom(self, x_center, y_center, x_range, y_range):
         """
         Set zoom to specific region.

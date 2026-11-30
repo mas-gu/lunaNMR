@@ -20,7 +20,6 @@ VALUES = (('height', 'Intensity (height)'),
 
 # Positions and linewidths want fixed decimals, R² a plain fraction; intensities and
 # areas span orders of magnitude.
-PPM_FORMAT = '{:.4f}'
 MAGNITUDE_FORMAT = '{:.3e}'
 FIXED_FORMAT = '{:.4f}'
 

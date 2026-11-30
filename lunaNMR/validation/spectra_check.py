@@ -41,12 +41,9 @@ class Finding(NamedTuple):
 # --------------------------------------------------------------------------- spectra
 
 def _read(path):
-    import nmrglue as ng
-    dic, data = ng.pipe.read(str(path))
-    data = np.asarray(data)
-    return (dic, data,
-            ng.pipe.make_uc(dic, data, dim=0),
-            ng.pipe.make_uc(dic, data, dim=1))
+    from lunaNMR.integrators.inplace_advanced_nmr_integrator import read_nmr_2d
+    dic, data, uc_f1, uc_f2, _ = read_nmr_2d(path)
+    return dic, data, uc_f1, uc_f2
 
 
 def _nucleus_of(ux, uy) -> Optional[str]:
@@ -219,14 +216,15 @@ def _hetnoe_planes(paths, peaks) -> Optional[Dict]:
                 ratio=ratio, findings=findings)
 
 
-def _ordered_by_delay(spectrum_names: Sequence[str]) -> List[str]:
+def _ordered_by_delay(spectrum_names: Sequence[str], series_mode: str = 'time') -> List[str]:
     """Spectra in the order `series` assigns column labels: by (delay, basename)."""
     from lunaNMR.utils.delay_extractor import DelayExtractor
     return [name for name, _, _ in
-            DelayExtractor(mode='time').sort_files_with_sequence(list(spectrum_names))]
+            DelayExtractor(mode=series_mode).sort_files_with_sequence(list(spectrum_names))]
 
 
-def _subseries_scale(folder, spectrum_names, delays, peaks) -> Optional[Dict]:
+def _subseries_scale(folder, spectrum_names, delays, peaks,
+                     series_mode: str = 'time') -> Optional[Dict]:
     """Compare repeat acquisitions at shared delays.
 
     Grouped by delay collision rather than by filename, so `_b_` infixes, `b` prefixes
@@ -239,13 +237,15 @@ def _subseries_scale(folder, spectrum_names, delays, peaks) -> Optional[Dict]:
     if not shared:
         return None
 
-    ordered = DelayExtractor(mode='time').sort_files_with_sequence(list(spectrum_names))
+    ordered = DelayExtractor(mode=series_mode).sort_files_with_sequence(list(spectrum_names))
     by_delay: Dict[float, List[str]] = {}
     for name, delay, sequence in ordered:
         by_delay.setdefault(delay, []).append(name)
 
     per_delay, ratios = {}, []
     for delay in shared:
+        if len(by_delay.get(delay, ())) < 2:
+            continue
         first, second = by_delay[delay][:2]
         ha, na = peak_heights(os.path.join(folder, first), peaks)
         hb, _ = peak_heights(os.path.join(folder, second), peaks)
@@ -284,9 +284,19 @@ SPECTRUM_EXTENSIONS = _spectrum_extensions()
 
 def find_spectra(folder) -> List[str]:
     """Spectrum files in a folder, ordered the way `series` discovers them."""
+    from lunaNMR.utils.file_manager import NMRFileManager
+    folder_str = str(folder)
     files: List[str] = []
     for ext in SPECTRUM_EXTENSIONS:
-        files.extend(glob.glob(os.path.join(str(folder), f'*.{ext}')))
+        files.extend(glob.glob(os.path.join(folder_str, f'*.{ext}')))
+    for name in NMRFileManager.BRUKER_PDATA_NAMES:
+        candidate = os.path.join(folder_str, name)
+        if os.path.isfile(candidate):
+            files.append(candidate)
+    for fid_dir in glob.glob(os.path.join(folder_str, '*.fid')):
+        fid_file = os.path.join(fid_dir, 'fid')
+        if os.path.isfile(fid_file) and os.path.isfile(os.path.join(fid_dir, 'procpar')):
+            files.append(fid_file)
     natural = lambda f: [int(t) if t.isdigit() else t.lower()
                          for t in re.split(r'(\d+)', os.path.basename(f))]
     return sorted(files, key=natural)
@@ -330,7 +340,7 @@ def check_experiment(spectra_dir, peaks_path, *, quick: bool = False,
     # list or the data is wrong; at long delay it just means the experiment worked.
     # Ties at the shortest delay are broken by the same sort `series` uses, so the
     # reference is the file that owns the bare column label rather than the `_2` one.
-    ordered = _ordered_by_delay(names)
+    ordered = _ordered_by_delay(names, series_mode=series_mode)
     reference = ordered[0] if ordered else names[0]
     result['reference_spectrum'] = reference
 
@@ -388,7 +398,8 @@ def check_experiment(spectra_dir, peaks_path, *, quick: bool = False,
                 f'Check that --mode (time or titration) matches how the filenames encode the '
                 f'series value'))
 
-    subseries = _subseries_scale(spectra_dir, names, delays, peaks)
+    subseries = _subseries_scale(spectra_dir, names, delays, peaks,
+                                 series_mode=series_mode)
     if subseries:
         result['subseries'] = subseries
         result['findings'].extend(subseries['findings'])

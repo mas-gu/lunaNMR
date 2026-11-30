@@ -181,16 +181,3 @@ class BaseWindow(QMainWindow):
         screen_center = self.screen().availableGeometry().center()
         frame_geometry.moveCenter(screen_center)
         self.move(frame_geometry.topLeft())
-
-    def get_stylesheet_path(self) -> Path:
-        """Get the path to the main stylesheet file.
-
-        Returns:
-            Path object pointing to main.qss
-
-        Note:
-            This is useful for subclasses that need to load additional stylesheets
-            or verify stylesheet location.
-        """
-        base_dir = Path(__file__).parent.parent
-        return base_dir / "styles" / "main.qss"

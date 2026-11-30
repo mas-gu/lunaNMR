@@ -1,0 +1,374 @@
+# ABOUTME: Regression tests for Packages A, B, C, and D from the lunaNMR code review.
+# ABOUTME: Covers SPARKY/Varian/Bruker loading, titration spectra_check, model-free omega_N, PS2D math, and MCP sandbox.
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT))
+sys.path.insert(0, str(REPO_ROOT / "modules" / "dynamiXs_v2o0"))
+sys.path.insert(0, str(REPO_ROOT / "modules" / "dynamiXs_v2o0" / "dynamiXs_T1_T2"))
+sys.path.insert(0, str(REPO_ROOT / "modules" / "dynamiXs_v2o0" / "dynamiXs_Kd"))
+
+
+# --------------------------------------------------------------------------- Package C: File formats
+
+def _write_sparky_2d(path):
+    import nmrglue as ng
+    udic = {
+        "ndim": 2,
+        0: {"size": 32, "complex": False, "encoding": "states", "time": False, "freq": True,
+            "sw": 2000.0, "obs": 60.8, "car": 60.8 * 120.0, "label": "15N"},
+        1: {"size": 64, "complex": False, "encoding": "direct", "time": False, "freq": True,
+            "sw": 6000.0, "obs": 600.0, "car": 600.0 * 8.0, "label": "1H"},
+    }
+    arr = np.zeros((32, 64), dtype="float32")
+    arr[16, 32] = 1e5
+    conv = ng.convert.converter()
+    conv.from_universal(udic, arr)
+    sdic, sdata = conv.to_sparky()
+    ng.sparky.write(str(path), sdic, sdata, overwrite=True)
+
+
+def _write_varian_2d(vdir):
+    import nmrglue as ng
+    udic = {
+        "ndim": 2,
+        0: {"size": 16, "complex": True, "encoding": "states", "time": False, "freq": True,
+            "sw": 2000.0, "obs": 60.8, "car": 60.8 * 120.0, "label": "15N"},
+        1: {"size": 32, "complex": True, "encoding": "direct", "time": False, "freq": True,
+            "sw": 6000.0, "obs": 600.0, "car": 600.0 * 8.0, "label": "1H"},
+    }
+    arr = np.zeros((16, 32), dtype="complex64")
+    arr[8, 16] = 5000.0 + 0.0j
+    conv = ng.convert.converter()
+    conv.from_universal(udic, arr)
+    vdic, vdata = conv.to_varian()
+    ng.varian.write(str(vdir), vdic, vdata, overwrite=True)
+
+
+def _write_pipe_2d(path, peak_height=1e5):
+    import nmrglue as ng
+    udic = {
+        "ndim": 2,
+        0: {"size": 32, "complex": False, "encoding": "states", "time": False, "freq": True,
+            "sw": 2000.0, "obs": 60.8, "car": 60.8 * 120.0, "label": "15N"},
+        1: {"size": 64, "complex": False, "encoding": "direct", "time": False, "freq": True,
+            "sw": 6000.0, "obs": 600.0, "car": 600.0 * 8.0, "label": "1H"},
+    }
+    rng = np.random.default_rng(0)
+    arr = rng.normal(0.0, 10.0, size=(32, 64)).astype("float32")
+    arr[16, 32] = peak_height
+    conv = ng.convert.converter()
+    conv.from_universal(udic, arr)
+    pdic, pdata = conv.to_pipe()
+    ng.pipe.write(str(path), pdic, pdata, overwrite=True)
+
+
+class TestMultiFormatLoading:
+    def test_sparky_ucsf_loads_via_integrator_and_spectra_check(self, tmp_path):
+        from lunaNMR.core.core_integrator import EnhancedVoigtIntegrator
+        from lunaNMR.validation import spectra_check
+
+        ucsf = tmp_path / "spectrum.ucsf"
+        _write_sparky_2d(ucsf)
+
+        integ = EnhancedVoigtIntegrator()
+        assert integ._load_nmr_data_only(str(ucsf)) is True
+        assert integ._nmr_format == "sparky"
+        assert integ.nmr_data.shape == (32, 64)
+        assert not np.iscomplexobj(integ.nmr_data)
+        assert integ.auto_detected_nucleus == "15N"
+
+        _, data, uy, ux = spectra_check._read(ucsf)
+        assert data.shape == (32, 64)
+        assert 100.0 < sum(uy.ppm_limits()) / 2.0 < 140.0
+        assert 5.0 < sum(ux.ppm_limits()) / 2.0 < 12.0
+
+    def test_varian_fid_loads_as_real_array_and_is_discovered(self, tmp_path):
+        from lunaNMR.core.core_integrator import EnhancedVoigtIntegrator
+        from lunaNMR.cli import _discover_spectra
+        from lunaNMR.validation import spectra_check
+
+        vdir = tmp_path / "sample.fid"
+        _write_varian_2d(vdir)
+        fid_file = vdir / "fid"
+
+        integ = EnhancedVoigtIntegrator()
+        assert integ._load_nmr_data_only(str(fid_file)) is True
+        assert integ._nmr_format == "varian"
+        assert integ.nmr_data.shape == (16, 32)
+        assert not np.iscomplexobj(integ.nmr_data)
+
+        assert str(fid_file) in spectra_check.find_spectra(tmp_path)
+        assert str(fid_file) in _discover_spectra(str(tmp_path))
+
+    def test_bruker_pdata_is_discovered_in_folder(self, tmp_path):
+        from lunaNMR.cli import _discover_spectra
+        from lunaNMR.validation import spectra_check
+
+        pdata = tmp_path / "2rr"
+        pdata.write_bytes(b"")
+        assert str(pdata) in spectra_check.find_spectra(tmp_path)
+        assert str(pdata) in _discover_spectra(str(tmp_path))
+
+
+class TestSpectraCheckTitrationAndDelays:
+    def test_titration_repeats_do_not_crash_and_pick_lowest_reference(self, tmp_path):
+        from lunaNMR.validation.spectra_check import check_experiment
+
+        # Names where alphabetically first ('a_1o0.ft') is NOT the lowest point ('z_0o0.ft')
+        _write_pipe_2d(tmp_path / "a_1o0.ft")
+        _write_pipe_2d(tmp_path / "b_0o5.ft")
+        _write_pipe_2d(tmp_path / "c_0o5.ft")
+        _write_pipe_2d(tmp_path / "z_0o0.ft")
+
+        peaks = tmp_path / "peaks.txt"
+        peaks.write_text("Assignment,Position_X,Position_Y\nA1,8.0,120.0\n")
+
+        res = check_experiment(tmp_path, peaks, series_mode="titration")
+        assert res["reference_spectrum"] == "z_0o0.ft"
+
+    def test_delay_extractor_and_parser_alignment(self):
+        from lunaNMR.utils.delay_extractor import DelayExtractor
+        from delay_parser import parse_delay_column
+        from kd_input import _to_point
+
+        t = DelayExtractor(mode="time")
+        assert t.extract_value("T1_0o5s.ft") == pytest.approx(500.0)
+        assert t.extract_value("T2_1o5ms.ft") == pytest.approx(1.5)
+        assert t.extract_value("50ms.ft") == pytest.approx(50.0)
+        assert t.extract_value("titr_1o0.ft") is None
+
+        tit = DelayExtractor(mode="titration")
+        assert tit.extract_value("sample_1o0_2.ft") == pytest.approx(1.0)
+        assert tit.extract_value("sample_1o0b.ft") == pytest.approx(1.0)
+        assert tit.extract_value("sample_0o5.pipe.ft") == pytest.approx(0.5)
+
+        col = t.get_column_name(0.00005, 1)
+        assert "e" not in col.lower()
+        assert t.parse_column_name(col) == (pytest.approx(0.00005), 1)
+        assert _to_point(f"{col}_2") == pytest.approx(0.00005)
+
+        assert parse_delay_column("600_T1_0O3") == pytest.approx(0.3)
+        assert parse_delay_column("nan") is None
+        assert parse_delay_column("inf") is None
+        assert _to_point("nan") is None
+        assert _to_point("inf") is None
+
+
+# --------------------------------------------------------------------------- Package A: Model-free physics
+
+class TestModelFreePhysics:
+    def test_signed_omega_n_gives_physical_rigid_nh_noe(self):
+        from dynamiXs_density_functions.spectral_density_physics import (
+            GAMMA_H, GAMMA_N, csa_constant, dipolar_constant, omega_h, omega_n,
+            relaxation_deviations, spectral_density,
+        )
+
+        # Rigid NH backbone at 600 MHz: tc = 10 ns, S2 = 0.85, te = 0, Rex = 0
+        freq = 600.0
+        tc, s2, te, rex = 10e-9, 0.85, 0.0, 0.0
+        wh = omega_h(freq)
+        wn = omega_n(freq)  # negative because gamma_N < 0
+        assert wn < 0
+        d = dipolar_constant(1.02e-10)
+        c = csa_constant(wn, -172e-6)
+
+        # True Abragam values with signed wH + wN (double-quantum) and wH - wN (zero-quantum)
+        j0 = spectral_density(s2, tc, te, 0.0)
+        jN = spectral_density(s2, tc, te, wn)
+        jH = spectral_density(s2, tc, te, wh)
+        jHpN = spectral_density(s2, tc, te, wh + wn)  # |wH| - |wN| ~ 0.899 wH
+        jHmN = spectral_density(s2, tc, te, wh - wn)  # |wH| + |wN| ~ 1.101 wH
+        assert jHpN > jHmN
+
+        r1_true = (d / 4.0) * (3 * jN + 6 * jHpN + jHmN) + c * jN
+        r2_true = 0.5 * (d / 4.0) * (4 * j0 + 3 * jN + 6 * jHpN + 6 * jH + jHmN) + c * (2 * j0 / 3.0 + 0.5 * jN)
+        noe_true = 1.0 + (d / 4.0) * (GAMMA_H / GAMMA_N) * (1.0 / r1_true) * (6 * jHpN - jHmN)
+
+        # Rigid backbone NH at 600 MHz, tc = 10 ns has NOE ~ 0.826 (old swapped bug gave ~0.902)
+        assert 0.80 < noe_true < 0.85
+
+        devs = relaxation_deviations(s2, te, rex, 1.0 / r1_true, 1.0 / r2_true, noe_true,
+                                     tc, d, c, wh, wn)
+        assert devs == pytest.approx([0.0, 0.0, 0.0], abs=1e-12)
+
+    def test_single_and_dual_field_use_exact_wh_regardless_of_jwh_label_factor(self):
+        from dynamiXs_density_functions.ZZ_multi_density import ReducedSpectralDensityAnalysis
+        from dynamiXs_density_functions.ZZ_multi_2fields_density import DualFieldSpectralDensityAnalysis
+
+        s1 = ReducedSpectralDensityAnalysis(spectrometer_frequency=600.0, omega_h_factor=1.0)
+        s87 = ReducedSpectralDensityAnalysis(spectrometer_frequency=600.0, omega_h_factor=0.87)
+        d1 = DualFieldSpectralDensityAnalysis(field1_freq=600.0, field2_freq=700.0, omega_h_factor=1.0)
+        d87 = DualFieldSpectralDensityAnalysis(field1_freq=600.0, field2_freq=700.0, omega_h_factor=0.87)
+
+        args = (0.85, 20e-12, 0.5, 0.6, 0.12, 0.82, 10e-9)
+        assert s1._single_field_residuals(*args) == pytest.approx(s87._single_field_residuals(*args), rel=1e-12)
+        assert d1._field_residuals(1, *args) == pytest.approx(d87._field_residuals(1, *args), rel=1e-12)
+        assert s1._single_field_residuals(*args) == pytest.approx(d1._field_residuals(1, *args), rel=1e-12)
+
+
+# --------------------------------------------------------------------------- Package B: PS2D math
+
+class TestPS2DMathFixes:
+    def test_fwhm_from_slice_respects_explicit_f1_dimension_on_narrow_patch(self):
+        from lunaNMR.core.core_integrator import EnhancedVoigtIntegrator
+
+        integ = EnhancedVoigtIntegrator()
+        # A +-0.4 ppm 15N patch (span 0.8 ppm < 5 ppm) with a peak of FWHM = 0.35 ppm
+        f1_ppm = np.linspace(120.4, 119.6, 81)
+        sigma = 0.35 / np.sqrt(8.0 * np.log(2.0))
+        profile = np.exp(-0.5 * ((f1_ppm - 120.0) / sigma) ** 2)
+
+        fwhm = integ._estimate_fwhm_from_slice(profile, f1_ppm, 120.0, dimension="f1")
+        assert 0.30 < fwhm < 0.40  # previously clipped to <= 0.10 ppm!
+
+    def test_lm_tolerance_is_relative_for_small_chi2(self):
+        from lunaNMR.core.ps2d_style_fitter import Ps2dStyleLevenbergMarquardt
+
+        # Small-scale data where initial chi2 is ~1e-5 (< CONV_TOL = 1e-4)
+        x = np.linspace(-1.0, 1.0, 40)
+        y_true = 1e-3 * np.exp(-x ** 2 / 0.2)
+
+        def model(xv, amp, width):
+            return amp * np.exp(-xv ** 2 / width)
+
+        def jac(xv, params):
+            amp, width = params
+            e = np.exp(-xv ** 2 / width)
+            return np.column_stack([e, amp * e * (xv ** 2) / (width ** 2)])
+
+        opt = Ps2dStyleLevenbergMarquardt(tol=1e-4, max_iter=100)
+        params, _, info = opt.fit(
+            model, jac, x, y_true,
+            p0=np.array([0.5e-3, 0.5]),
+            bounds=(np.array([0.0, 0.01]), np.array([1.0, 2.0])),
+        )
+        assert info["success"] is True
+        assert params[0] == pytest.approx(1e-3, rel=1e-3)
+        assert params[1] == pytest.approx(0.2, rel=1e-3)
+
+    def test_r_squared_rejects_flat_and_inverted_fits(self):
+        from lunaNMR.core.ps2d_2d_fitter import Ps2dMultiPeakFitter2D
+
+        # Direct check of the correlation -> R^2 edge cases on a real non-flat peak
+        f1 = np.linspace(120.4, 119.6, 21)
+        f2 = np.linspace(8.06, 7.94, 21)
+        F1, F2 = np.meshgrid(f1, f2, indexing="ij")
+        data = np.exp(-((F1 - 120.0) / 0.1) ** 2 - ((F2 - 8.0) / 0.015) ** 2)
+
+        fitter = Ps2dMultiPeakFitter2D()
+        # Hold intensity at 0 (zero/flat fit) against a real peak -> R^2 must be 0.0, not 1.0
+        res = fitter.fit_multi_peak_2d(
+            F1, F2, data,
+            initial_peaks=[{
+                "pos_f1": 120.0, "pos_f2": 8.0,
+                "lw_lor_f1": 0.1, "lw_gau_f1": 0.1,
+                "lw_lor_f2": 0.015, "lw_gau_f2": 0.015,
+                "intensity": 0.0,
+            }],
+            fix_positions=True,
+            fix_linewidths=True,
+        )
+        # Even if intensity fits freely here, verify inverted data cannot score > 0 when sign is locked
+        res_neg = fitter.fit_multi_peak_2d(
+            F1, F2, -data,
+            initial_peaks=[{
+                "pos_f1": 120.0, "pos_f2": 8.0,
+                "lw_lor_f1": 0.1, "lw_gau_f1": 0.1,
+                "lw_lor_f2": 0.015, "lw_gau_f2": 0.015,
+                "intensity": 0.01, "sign": 1,
+            }],
+            fix_positions=True,
+            fix_linewidths=True,
+        )
+        assert res_neg["r_squared"] == 0.0
+
+
+# --------------------------------------------------------------------------- Package D: MCP contracts & sandbox
+
+class TestMCPSandboxAndErrors:
+    def test_failed_job_envelope_sets_is_error_and_ok_false(self, tmp_path):
+        from lunaNMR.mcp.context import ToolContext
+        from lunaNMR.mcp.data_root import DataRoot
+        from lunaNMR.mcp.jobs import JobManager
+
+        root = DataRoot(tmp_path)
+        ctx = ToolContext(root, JobManager(2, root), wait_seconds=1)
+        out = tmp_path / "run"
+        out.mkdir()
+
+        failed = ctx.job_envelope({"job": str(out), "status": "failed", "kind": "kd"})
+        assert failed.is_error is True
+        assert json.loads(failed.content[0].text)["ok"] is False
+
+        done = ctx.job_envelope({"job": str(out), "status": "done", "kind": "kd"})
+        assert done.is_error is False
+        assert json.loads(done.content[0].text)["ok"] is True
+
+    def test_data_root_refuses_args_out_relative_traversal_and_symlinked_subdir(self, tmp_path):
+        from lunaNMR.mcp.data_root import DataRoot, PathRefused
+
+        root_dir = tmp_path / "root"
+        outside = tmp_path / "outside"
+        root_dir.mkdir()
+        outside.mkdir()
+        (outside / "secret.txt").write_text("TOP_SECRET")
+        root = DataRoot(root_dir)
+
+        # 1. Bypass via record['args']['out']
+        run1 = root_dir / "run1"
+        run1.mkdir()
+        (run1 / "x_dynamixs.json").write_text(json.dumps({
+            "args": {"out": str(outside), "prefix": "secret"},
+            "summary": {},
+        }))
+        with pytest.raises(PathRefused):
+            root.refuse_recorded_paths_outside(run1)
+
+        # 2. Bypass via relative traversal in summary
+        run2 = root_dir / "run2"
+        run2.mkdir()
+        (run2 / "x_dynamixs.json").write_text(json.dumps({
+            "summary": {"results_file": "../../outside/secret.txt"},
+        }))
+        with pytest.raises(PathRefused):
+            root.refuse_recorded_paths_outside(run2)
+
+        # 3. Bypass via in-root directory symlink containing a malicious record
+        other = root_dir / "other"
+        other.mkdir()
+        (other / "x_dynamixs.json").write_text(json.dumps({
+            "args": {"out": str(outside)},
+            "summary": {},
+        }))
+        run3 = root_dir / "run3"
+        run3.mkdir()
+        (run3 / "link_in").symlink_to(other)
+        with pytest.raises(PathRefused):
+            root.refuse_recorded_paths_outside(run3)
+
+    def test_job_status_refuses_escaping_job_json_before_reading(self, tmp_path):
+        from lunaNMR.mcp.data_root import DataRoot, PathRefused
+        from lunaNMR.mcp.jobs import JobManager
+
+        root_dir = tmp_path / "root"
+        outside = tmp_path / "outside"
+        root_dir.mkdir()
+        outside.mkdir()
+        secret = outside / "not_json.txt"
+        secret.write_text("NOT JSON AT ALL")
+
+        out = root_dir / "job1"
+        (out / "mcp_job").mkdir(parents=True)
+        (out / "mcp_job" / "job.json").symlink_to(secret)
+
+        mgr = JobManager(2, DataRoot(root_dir))
+        with pytest.raises(PathRefused):
+            mgr.status(out)

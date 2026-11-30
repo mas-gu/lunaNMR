@@ -1,7 +1,6 @@
 # ABOUTME: MCP tools for relaxation and dynamics: T1/T2, methyl T2, hetNOE, T1rho, spectral density, model-free.
 # ABOUTME: Each is a job that waits briefly; input files are guarded paths and names never become paths.
 
-import inspect
 from typing import Literal
 
 from mcp.types import CallToolResult

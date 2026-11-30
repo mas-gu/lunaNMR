@@ -636,26 +636,13 @@ class MultiSpectrumProcessor:
         # Fallback: Direct loading only if regular loading fails
         if not load_success or self.integrator.nmr_data is None:
             try:
-                import nmrglue as ng
-                import os
+                from lunaNMR.integrators.inplace_advanced_nmr_integrator import read_nmr_2d
 
-                basename = os.path.basename(nmr_file)
-                bruker_pdata_names = ('2rr', '2ri', '2ir', '2ii', '1r', '1i',
-                                      '3rrr', '3rri', '3rir', '3rii', '3irr', '3iri', '3iir', '3iii')
-
-                if basename in bruker_pdata_names:
-                    # Bruker processed data - use parent directory
-                    pdata_dir = os.path.dirname(nmr_file)
-                    self.integrator.nmr_dict, self.integrator.nmr_data = ng.bruker.read_pdata(dir=pdata_dir)
-                    self.integrator._nmr_format = 'bruker'
-                else:
-                    # NMRPipe format (default)
-                    self.integrator.nmr_dict, self.integrator.nmr_data = ng.pipe.read(nmr_file)
-                    self.integrator._nmr_format = 'pipe'
-
-                # Only calculate axes if not already done
-                if not hasattr(self.integrator, 'ppm_x_axis') or self.integrator.ppm_x_axis is None:
-                    self.integrator._calculate_ppm_axes()
+                (self.integrator.nmr_dict, self.integrator.nmr_data,
+                 uc_f1, uc_f2, self.integrator._nmr_format) = read_nmr_2d(nmr_file)
+                self.integrator.ppm_y_axis = uc_f1.ppm_scale()
+                self.integrator.ppm_x_axis = uc_f2.ppm_scale()
+                self.integrator._using_fallback_ppm_axes = False
 
                 # Auto-detect nucleus type (fallback path) - ONLY for spectrum 1
                 if not skip_detection and hasattr(self.integrator, '_detect_nucleus_type'):

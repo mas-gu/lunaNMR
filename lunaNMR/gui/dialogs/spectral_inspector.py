@@ -212,11 +212,10 @@ class InspectorGroup:
 # Tree item type constants
 ITEM_GROUP = 0
 ITEM_SPECTRUM = 1
-ITEM_PEAKLIST = 2
 
 # QTreeWidgetItem data roles
 _ROLE_ID = Qt.UserRole        # stores group_id / spectrum_id
-_ROLE_TYPE = Qt.UserRole + 1  # stores ITEM_GROUP / ITEM_SPECTRUM / ITEM_PEAKLIST
+_ROLE_TYPE = Qt.UserRole + 1  # stores ITEM_GROUP / ITEM_SPECTRUM
 
 
 # Spectrum row widget (used as a tree item widget)
@@ -1728,16 +1727,6 @@ class SpectralInspector(BaseWindow):
     def _refresh_canvas(self):
         """Redraw the overlay canvas."""
         self._canvas.update_plot(self._all_spectra())
-
-    def _update_spectrum_contour(self, spectrum_id: str,
-                                  levels: int, min_level: float, increment: float):
-        """Update contour display params for a single spectrum."""
-        spec = self._find_spectrum(spectrum_id)
-        if spec is None:
-            return
-        spec.contour_levels = levels
-        spec.contour_min_level = min_level
-        spec.contour_increment = increment
 
     def _propagate_settings(self, source_id: str, target_ids: List[str], fields: List[str]):
         """Copy field values from source spectrum to each target spectrum."""

@@ -97,23 +97,3 @@ class NMRParameterManager:
                             errors.append(f"{param_name}: value {current_value} above maximum {definition['max']}")
 
         return errors
-
-    def get_parameter_summary(self) -> str:
-        """Get human-readable summary of current parameters"""
-
-        lines = ["Parameter Summary:"]
-        lines.append("-" * 40)
-
-        categories = {
-            'Detection': ['search_window_x', 'search_window_y'],
-            'Processing': ['use_parallel_processing']
-        }
-
-        for category, param_names in categories.items():
-            lines.append(f"\n{category}:")
-            for param_name in param_names:
-                if param_name in self.current_params:
-                    value = self.current_params[param_name]
-                    lines.append(f"  {param_name}: {value}")
-
-        return "\n".join(lines)

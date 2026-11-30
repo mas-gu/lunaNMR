@@ -69,11 +69,22 @@ class DataRoot:
             raise PathRefused(f"its folder does not exist: {name}")
         return resolved
 
-    def refuse_escaping_links(self, folder):
-        """Scanning tools follow links on their own, so a link inside the folder that leads out
-        of the root would read outside it. Refuse the folder, naming the first such link."""
-        for directory, subfolders, files in os.walk(folder):
-            for name in subfolders + files:
+    def _walk_inside(self, folder):
+        """Walk `folder` following symlinks while refusing any symlink that leaves the root
+        and guarding against directory symlink cycles."""
+        visited = set()
+        for directory, subfolders, files in os.walk(folder, followlinks=True):
+            try:
+                st = os.stat(directory)
+                key = (st.st_dev, st.st_ino)
+            except OSError:
+                continue
+            if key in visited:
+                subfolders[:] = []
+                continue
+            visited.add(key)
+
+            for name in list(subfolders) + list(files):
                 link = Path(directory) / name
                 if not link.is_symlink():
                     continue
@@ -82,6 +93,13 @@ class DataRoot:
                     raise PathRefused(
                         f"{link.relative_to(self.path)} is a link to {target}, outside the "
                         f"data root ({self.path}); remove the link or copy the data in")
+            yield directory, subfolders, files
+
+    def refuse_escaping_links(self, folder):
+        """Scanning tools follow links on their own, so a link inside the folder that leads out
+        of the root would read outside it. Refuse the folder, naming the first such link."""
+        for _ in self._walk_inside(folder):
+            pass
 
     def input_file(self, name):
         """An existing file a tool reads. The CLI also reads sidecar files beside it (such as
@@ -96,18 +114,46 @@ class DataRoot:
                         f"data root ({self.path}); remove the link or copy the data in")
         return resolved
 
+    def _refuse_if_outside_cwd_or_root(self, text):
+        """Check that a recorded path string stays inside the data root whether resolved
+        against the data root or against the current working directory (as project_builder
+        does with Path(raw).resolve())."""
+        self._inside(text)
+        expanded = Path(text).expanduser()
+        if not expanded.is_absolute():
+            resolved = expanded.resolve()
+            if resolved != self.path and self.path not in resolved.parents:
+                raise PathRefused(f"outside the data root ({self.path}): {text}")
+
     def refuse_recorded_paths_outside(self, folder):
-        """Run records (`*_dynamixs.json`) name result files that a project build copies. A
-        record planted in a dataset could name any file, so an absolute path in a record's
-        summary must lie inside the root."""
-        for record_file in Path(folder).rglob('*_dynamixs.json'):
-            try:
-                summary = json.loads(record_file.read_text()).get('summary', {})
-            except (OSError, ValueError, AttributeError):
-                continue
-            for text in _strings(summary):
-                if os.path.isabs(text):
-                    self._inside(text)
+        """Run records (`*_dynamixs.json`) name result files and output folders that a project
+        build copies. Every path-like string in `summary` or `args` must stay inside the root."""
+        path_keys = {'out', 'results_file', 'json_file', 'r2_table', 'output_dir', 'output_file'}
+        for directory, _, files in self._walk_inside(folder):
+            for name in files:
+                if not name.endswith('_dynamixs.json'):
+                    continue
+                record_file = Path(directory) / name
+                try:
+                    record = json.loads(record_file.read_text())
+                except (OSError, ValueError, AttributeError):
+                    continue
+                if not isinstance(record, dict):
+                    continue
+                for section_name in ('summary', 'args'):
+                    section = record.get(section_name)
+                    if not isinstance(section, dict):
+                        continue
+                    for key, val in section.items():
+                        if key in path_keys and isinstance(val, str) and val.strip():
+                            self._refuse_if_outside_cwd_or_root(val)
+                    for text in _strings(section):
+                        if not text:
+                            continue
+                        if (os.path.isabs(text)
+                                or text.startswith('~')
+                                or '..' in Path(text).parts):
+                            self._refuse_if_outside_cwd_or_root(text)
 
     def relative(self, path):
         return Path(path).resolve().relative_to(self.path)

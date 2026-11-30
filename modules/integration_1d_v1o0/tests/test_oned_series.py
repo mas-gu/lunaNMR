@@ -116,15 +116,6 @@ class TestSeriesExtraction:
         scaled = integrate_series(spectra, [{'assignment': 'A', 'position': 5.0}])
         assert scaled[1]['height'] == pytest.approx(2.0 * plain[1]['height'], rel=1e-6)
 
-    def test_series_to_matrix_pivots_peaks_against_points(self):
-        from oned_series import integrate_series, series_matrix
-        table = integrate_series(_synthetic_series(4),
-                                 [{'assignment': 'A', 'position': 5.0},
-                                  {'assignment': 'B', 'position': 5.01}])
-        rows, matrix = series_matrix(table, value='height')
-        assert rows == ['A', 'B']
-        assert matrix.shape == (2, 4)
-
 
 def _conversion_series(n_points=6, substrate=8.1752, product=8.1847, noise=1e-4):
     """Substrate decays to nothing while a product grows 0.0095 ppm away."""

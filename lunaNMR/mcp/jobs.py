@@ -129,12 +129,12 @@ class JobManager:
         return Path(out_folder)
 
     def status(self, out_folder):
+        if self.root is not None:
+            self.root.refuse_escaping_links(out_folder)
         job_folder = Path(out_folder) / JOB_FOLDER
         record = _read_record(job_folder / 'job.json')
         if record is None:
             raise NotAJob(f'no job record in {out_folder}')
-        if self.root is not None:
-            self.root.refuse_escaping_links(out_folder)
         status = {'job': str(out_folder), 'kind': record['kind'], 'started': record['started']}
         result = _read_result(job_folder / 'result.json')
         if (job_folder / 'cancelled.json').exists():
@@ -184,11 +184,17 @@ class JobManager:
             raise NotCancellable('this server did not start the job')
         if process.poll() is None:
             _write_json(job_folder / 'cancelled.json', {'cancelled': time.time()})
-            os.killpg(process.pid, signal.SIGTERM)
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
             for _ in range(KILL_GRACE_S * 10):
                 if process.poll() is not None:
                     break
                 await asyncio.sleep(0.1)
             else:
-                os.killpg(process.pid, signal.SIGKILL)
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
         return self.status(out_folder)

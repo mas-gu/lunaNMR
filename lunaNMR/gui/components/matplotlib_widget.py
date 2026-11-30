@@ -146,19 +146,8 @@ class MatplotlibWidget(QWidget):
 
         This removes all plotted data and resets the title, axis labels,
         limits, ticks and axis inversion; the background colour is kept.
-        clear_full() also resets the background to the design-system colour.
         """
         self.axes.clear()
-
-    def clear_full(self):
-        """
-        Completely clear and reset the axes.
-
-        This removes all data, labels, and settings, returning the axes
-        to a fresh state.
-        """
-        self.axes.clear()
-        self.axes.set_facecolor(self._hex_to_mpl_color(FRAME_BG_COLOR))
 
     def refresh(self):
         """
@@ -199,22 +188,6 @@ class MatplotlibWidget(QWidget):
             Axes object for the new subplot
         """
         return self.figure.add_subplot(nrows, ncols, index)
-
-    def get_axes(self, create_if_missing: bool = True):
-        """
-        Get the primary axes object.
-
-        Args:
-            create_if_missing: If True and no axes exist, create one
-
-        Returns:
-            Primary axes object or None
-        """
-        if not self.figure.axes and create_if_missing:
-            self.axes = self.figure.add_subplot(111)
-            self.axes.set_facecolor(self._hex_to_mpl_color(FRAME_BG_COLOR))
-
-        return self.axes if self.figure.axes else None
 
     def save_figure(self, filename: str, **kwargs):
         """
@@ -308,8 +281,3 @@ class MatplotlibMultiAxesWidget(MatplotlibWidget):
                     ax.sharey(self.axes_list[0])
 
         self.figure.tight_layout()
-
-    def clear_all(self):
-        """Clear all subplots."""
-        for ax in self.axes_list:
-            ax.clear()

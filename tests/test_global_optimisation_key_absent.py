@@ -14,7 +14,6 @@ def test_the_parameter_manager_carries_none():
     manager = NMRParameterManager()
     assert KEY not in manager.parameter_definitions
     assert KEY not in manager.get_integrator_parameters()['processing_options']
-    assert KEY not in str(manager.get_parameter_summary())
 
 
 def test_the_cli_series_defaults_carry_none():

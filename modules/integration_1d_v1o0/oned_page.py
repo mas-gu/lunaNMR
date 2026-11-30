@@ -376,12 +376,6 @@ class OneDIntegrationPage(QWidget):
             })
         return located
 
-    def _plotter_peaks(self):
-        """The page keys a peak by its reference `position`; the plotter draws at `ppm`.
-        Every hand-off goes through here so the two shapes cannot drift apart."""
-        return [{'ppm': peak.get('ppm', peak['position']), 'height': peak.get('height'),
-                 'assignment': peak['assignment']} for peak in self._located_peaks()]
-
     def _refresh_peaks(self):
         located = self._located_peaks()
 

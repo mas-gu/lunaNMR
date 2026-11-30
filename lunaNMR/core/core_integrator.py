@@ -653,7 +653,8 @@ class VoigtIntegrator(BaseIntegrator):
 
         return needs_2d, overlap_group
 
-    def _estimate_fwhm_from_slice(self, intensity_slice, ppm_scale, peak_ppm):
+    def _estimate_fwhm_from_slice(self, intensity_slice, ppm_scale, peak_ppm,
+                                  dimension=None):
         """
         Estimate FWHM (Full Width at Half Maximum) from 1D cross-section
 
@@ -665,11 +666,19 @@ class VoigtIntegrator(BaseIntegrator):
             PPM scale for the slice
         peak_ppm : float
             Expected peak position (ppm)
+        dimension : str or None
+            'f1' (indirect 15N/13C) or 'f2' (direct 1H). When None, falls back
+            to the slice ppm span heuristic.
 
         Returns:
         --------
         float : Estimated FWHM in ppm
         """
+        if dimension is not None:
+            is_f1 = str(dimension).lower() == 'f1'
+        else:
+            is_f1 = abs(ppm_scale[-1] - ppm_scale[0]) > 5
+
         peak_idx = np.argmin(np.abs(ppm_scale - peak_ppm))
         peak_intensity = intensity_slice[peak_idx]
 
@@ -686,8 +695,7 @@ class VoigtIntegrator(BaseIntegrator):
         if left_idx == 0 or right_idx == len(intensity_slice) - 1:
             # Peak extends to edge - use nucleus-adaptive default from config
             # Use 2× min_linewidth as typical FWHM estimate
-            ppm_range = abs(ppm_scale[-1] - ppm_scale[0])
-            if ppm_range > 5:  # Indirect dimension (15N or 13C)
+            if is_f1:
                 config = get_ps2d_config()
                 return 2.0 * config.min_linewidth_f1
             else:  # 1H dimension
@@ -696,8 +704,7 @@ class VoigtIntegrator(BaseIntegrator):
         fwhm = abs(ppm_scale[right_idx] - ppm_scale[left_idx])
 
         # Sanity check: FWHM should be reasonable
-        ppm_range = abs(ppm_scale[-1] - ppm_scale[0])
-        if ppm_range > 5:  # Indirect dimension (15N or 13C)
+        if is_f1:
             config = get_ps2d_config()
             min_fwhm = config.min_linewidth_f1 * 0.5  # Allow measured FWHM down to 0.5× min
             max_fwhm = 2.0  # Maximum reasonable FWHM
@@ -1071,8 +1078,8 @@ class VoigtIntegrator(BaseIntegrator):
                 f2_cross = sign * region['intensity'][y_idx, :]  # F2 slice at peak F1 position
 
                 # Estimate FWHM by measuring width at half maximum
-                fwhm_f1 = self._estimate_fwhm_from_slice(f1_cross, region['f1_ppm'], y_ppm)
-                fwhm_f2 = self._estimate_fwhm_from_slice(f2_cross, region['f2_ppm'], x_ppm)
+                fwhm_f1 = self._estimate_fwhm_from_slice(f1_cross, region['f1_ppm'], y_ppm, dimension='f1')
+                fwhm_f2 = self._estimate_fwhm_from_slice(f2_cross, region['f2_ppm'], x_ppm, dimension='f2')
 
             # CONVERT FWHM TO VOIGT COMPONENTS
             # Skip if we already have reference linewidths set directly
@@ -1735,24 +1742,16 @@ class VoigtIntegrator(BaseIntegrator):
             Used in series integration to avoid redundant detection for spectra 2+
         """
         try:
-            import nmrglue as ng
-            import os
+            from lunaNMR.integrators.inplace_advanced_nmr_integrator import read_nmr_2d
 
-            file_format = self._detect_nmr_format(nmr_file)
+            self.nmr_dict, self.nmr_data, uc_f1, uc_f2, self._nmr_format = read_nmr_2d(nmr_file)
+            log_info(f"Loaded {self._nmr_format} NMR data: {self.nmr_data.shape} from {nmr_file}")
 
-            if file_format == 'bruker_pdata':
-                # Bruker processed data - use parent directory
-                pdata_dir = os.path.dirname(nmr_file)
-                self.nmr_dict, self.nmr_data = ng.bruker.read_pdata(dir=pdata_dir)
-                self._nmr_format = 'bruker'
-                log_info(f"Loaded Bruker pdata: {self.nmr_data.shape} from {pdata_dir}")
-            else:
-                # NMRPipe format (default)
-                self.nmr_dict, self.nmr_data = ng.pipe.read(nmr_file)
-                self._nmr_format = 'pipe'
-                log_info(f"Loaded NMR data: {self.nmr_data.shape} from {nmr_file}")
-
-            self._calculate_ppm_axes()
+            self.ppm_y_axis = uc_f1.ppm_scale()
+            self.ppm_x_axis = uc_f2.ppm_scale()
+            self._using_fallback_ppm_axes = False
+            log_info(f"F2 (1H) range: {self.ppm_x_axis[0]:.2f} to {self.ppm_x_axis[-1]:.2f} ppm")
+            log_info(f"F1 (15N/13C) range: {self.ppm_y_axis[0]:.1f} to {self.ppm_y_axis[-1]:.1f} ppm")
 
             # Auto-detect nucleus type based on spectral dimensions (unless skipped)
             if not skip_nucleus_detection:

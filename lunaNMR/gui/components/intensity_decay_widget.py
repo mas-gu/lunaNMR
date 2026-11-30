@@ -94,13 +94,8 @@ def extract_titration_from_spectrum_name(spectrum_name: str) -> Optional[float]:
     if not spectrum_name:
         return None
 
-    name = spectrum_name.rsplit('.', 1)[0] if '.' in spectrum_name else spectrum_name
-
-    match = re.search(r'_(\d+[o.]\d+)$', name)
-    if match:
-        return float(match.group(1).replace('o', '.'))
-
-    return None
+    from lunaNMR.utils.delay_extractor import DelayExtractor
+    return DelayExtractor(mode="titration").extract_value(spectrum_name)
 
 
 def extract_index_from_spectrum_name(spectrum_name: str) -> Optional[int]:

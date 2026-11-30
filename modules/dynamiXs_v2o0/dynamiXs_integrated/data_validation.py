@@ -18,11 +18,6 @@ if _MODULE_ROOT not in sys.path:
 from residue_order import residue_sort_key  # noqa: E402
 
 
-class DataValidationWarning(UserWarning):
-    """Custom warning for data validation issues"""
-    pass
-
-
 def merge_datasets_by_residue(r1_data: Dict[str, Dict[str, float]],
                               r2_data: Dict[str, Dict[str, float]],
                               noe_data: Dict[str, Dict[str, float]],
@@ -344,55 +339,3 @@ def generate_validation_report(warnings_dict: Dict[str, List[str]],
     report_lines.append("=" * 60)
 
     return "\n".join(report_lines)
-
-
-def filter_invalid_residues(merged_data: Dict[str, Dict],
-                            remove_negative: bool = True,
-                            remove_zeros: bool = True) -> Tuple[Dict[str, Dict], List[str]]:
-    """
-    Filter out residues with invalid values.
-
-    Parameters
-    ----------
-    merged_data : dict
-        Merged dataset
-    remove_negative : bool
-        Remove residues with negative R1 or R2 (default: True)
-    remove_zeros : bool
-        Remove residues with zero values (default: True)
-
-    Returns
-    -------
-    tuple
-        (filtered_data, removed_residues)
-
-    Examples
-    --------
-    >>> data = {'8': {'R1': 1.33, 'R2': 9.35, 'hetNOE': 0.84},
-    ...         '10': {'R1': 0.0, 'R2': 0.0, 'hetNOE': 0.0}}
-    >>> filtered, removed = filter_invalid_residues(data, remove_zeros=True)
-    >>> print(f"Kept {len(filtered)} residues, removed {len(removed)}")
-    Kept 1 residues, removed 1
-    """
-    filtered_data = {}
-    removed_residues = []
-
-    for res_id, data in merged_data.items():
-        R1 = data['R1']
-        R2 = data['R2']
-        hetNOE = data['hetNOE']
-
-        should_remove = False
-
-        if remove_negative and (R1 < 0 or R2 < 0):
-            should_remove = True
-
-        if remove_zeros and (R1 == 0 or R2 == 0 or hetNOE == 0):
-            should_remove = True
-
-        if should_remove:
-            removed_residues.append(res_id)
-        else:
-            filtered_data[res_id] = data
-
-    return filtered_data, removed_residues

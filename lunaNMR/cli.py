@@ -744,13 +744,21 @@ def _discover_spectra(spectra, extensions=None):
     to sit here had fallen behind by an extension, so NMRPipe 1D spectra were invisible
     to every caller that took the default.
     """
+    from lunaNMR.utils.file_manager import NMRFileManager
     if extensions is None:
-        from lunaNMR.utils.file_manager import NMRFileManager
         extensions = NMRFileManager().supported_nmr_formats
     if os.path.isdir(spectra):
         files = []
         for ext in extensions:
             files.extend(glob.glob(os.path.join(spectra, f'*.{ext}')))
+        for name in NMRFileManager.BRUKER_PDATA_NAMES:
+            candidate = os.path.join(spectra, name)
+            if os.path.isfile(candidate):
+                files.append(candidate)
+        for fid_dir in glob.glob(os.path.join(spectra, '*.fid')):
+            fid_file = os.path.join(fid_dir, 'fid')
+            if os.path.isfile(fid_file) and os.path.isfile(os.path.join(fid_dir, 'procpar')):
+                files.append(fid_file)
     else:
         files = glob.glob(spectra)
     return sorted(files, key=lambda f: _natural_key(os.path.basename(f)))
@@ -1090,7 +1098,7 @@ def _run_series(args):
             from lunaNMR.validation.spectra_check import check_experiment
             checks = check_experiment(os.path.dirname(nmr_files[0]), args.peaks,
                                       quick=args.quick, sample=args.sample,
-                                      series_mode=args.mode)
+                                      series_mode=args.mode, spectra=nmr_files)
             summary['checks'] = _serialise_checks(checks)
             deep_lines = _format_experiment(checks) + _format_findings(checks['findings'])
             # --deep runs the same checks as `diagnose`, so a FAIL means the same

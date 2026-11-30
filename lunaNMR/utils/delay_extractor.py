@@ -39,14 +39,17 @@ class DelayExtractor:
     _REPEAT = r'(?:[a-zA-Z])?(?:_\d+)?'
     PATTERNS = [
         # microseconds first: '2400us' must not be read as a bare-'s' match
-        (r'_(\d+(?:\.\d+)?)us' + _REPEAT + r'(?:\.|$)', 0.001),
-        (r'_(\d+(?:\.\d+)?)ms' + _REPEAT + r'(?:\.|$)', 1.0),
-        (r'_(\d+(?:\.\d+)?)s' + _REPEAT + r'(?:\.|$)', 1000.0),
+        (r'(?:^|_)(\d+(?:[o.]\d+)?)us' + _REPEAT + r'(?:\.|$)', 0.001),
+        (r'(?:^|_)(\d+(?:[o.]\d+)?)ms' + _REPEAT + r'(?:\.|$)', 1.0),
+        (r'(?:^|_)(\d+(?:[o.]\d+)?)s' + _REPEAT + r'(?:\.|$)', 1000.0),
     ]
 
     # Titration suffix: trailing _<value> where value uses 'o' or '.' for the
-    # decimal point (separator required). An optional file extension may follow.
-    TITRATION_PATTERN = re.compile(r'_(\d+[o.]\d+)(?:\.\w+)?$')
+    # decimal point (separator required), with optional repeat marker and file extension(s).
+    TITRATION_PATTERN = re.compile(
+        r'(?:^|_)(\d+[o.]\d+)' + _REPEAT + r'(?:\.[A-Za-z][A-Za-z0-9]*)*$',
+        re.IGNORECASE,
+    )
 
     def __init__(self, mode: str = "time"):
         if mode not in ("time", "titration"):
@@ -71,7 +74,7 @@ class DelayExtractor:
         match = self.TITRATION_PATTERN.search(basename)
         if not match:
             return None
-        token = match.group(1).replace('o', '.')
+        token = match.group(1).lower().replace('o', '.')
         try:
             return float(token)
         except ValueError:
@@ -93,7 +96,7 @@ class DelayExtractor:
         for pattern, multiplier in self.PATTERNS:
             match = re.search(pattern, basename, re.IGNORECASE)
             if match:
-                value = float(match.group(1))
+                value = float(match.group(1).lower().replace('o', '.'))
                 return value * multiplier
 
         return None
@@ -176,12 +179,12 @@ class DelayExtractor:
         Returns:
             Unique column name string
         """
-        # Format with minimal digits: whole numbers as ints ("50"), fractional
-        # values at full precision ("0.15") so titration points are not truncated.
+        # Format with minimal decimal digits (never scientific notation, so column
+        # headers round-trip cleanly through parse_column_name and delay_parser).
         if delay_ms == int(delay_ms):
             delay_str = str(int(delay_ms))
         else:
-            delay_str = f"{delay_ms:g}"
+            delay_str = f"{delay_ms:.12f}".rstrip('0').rstrip('.')
 
         if sequence == 1:
             return delay_str
