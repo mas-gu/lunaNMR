@@ -21,49 +21,90 @@ def calculate_per_residue_theta(
     spec_freq_mhz: float
 ) -> float:
     """
-    Calculate the effective tilt angle for a residue based on its chemical shift.
+    Calculate the effective spin-lock tilt angle for a residue from its chemical shift.
 
-    The spin-lock is applied at an offset (cnst30) calculated from the nominal
-    theta and omega1. Residues at different chemical shifts experience different
-    effective offsets and thus different tilt angles.
+    For an off-resonance spin-lock placed at offset ``omega1 / tan(theta_nominal)``
+    from the carrier (0 Hz when ``theta_nominal = 90°``), each residue experiences an
+    effective offset ``delta_omega = spinlock_offset - residue_offset`` and tilt angle
+    ``theta = arctan2(omega1, |delta_omega|)``.
 
     Args:
         residue_ppm: Chemical shift of the residue (15N ppm)
         carrier_ppm: Carrier frequency position (15N ppm)
-        omega1_hz: Spin-lock field strength in Hz (cnst27)
-        theta_nominal_deg: Nominal tilt angle in degrees (cnst28)
+        omega1_hz: Spin-lock field strength in Hz
+        theta_nominal_deg: Nominal tilt angle at the carrier in degrees, in (0, 180)
         spec_freq_mhz: 1H spectrometer frequency in MHz (e.g., 600, 700, 800)
 
     Returns:
         Effective tilt angle in degrees for this residue
     """
-    n15_freq_mhz = spec_freq_mhz / N15_GAMMA_RATIO
+    if not (0.0 < theta_nominal_deg < 180.0):
+        raise ValueError(
+            f"theta_nominal_deg must be in (0, 180), got {theta_nominal_deg}"
+        )
 
-    # Calculate the spin-lock offset (cnst30) from nominal theta and omega1
+    n15_freq_mhz = spec_freq_mhz / N15_GAMMA_RATIO
     theta_nominal_rad = np.radians(theta_nominal_deg)
 
-    # Handle theta = 90 (on-resonance) case
-    if np.isclose(theta_nominal_deg, 90.0, atol=0.1):
-        # On-resonance: cnst30 = 0, all residues have their natural offset
-        cnst30_hz = 0.0
-    else:
-        cnst30_hz = omega1_hz / np.tan(theta_nominal_rad)
+    # Spin-lock carrier offset from the reference carrier: omega1 * cot(theta_nominal).
+    # Using cos/sin handles theta = 90 deg smoothly (cos(pi/2) -> 0) with no special case.
+    spinlock_offset_hz = (
+        omega1_hz * np.cos(theta_nominal_rad) / np.sin(theta_nominal_rad)
+    )
 
     residue_offset_hz = (residue_ppm - carrier_ppm) * n15_freq_mhz
+    delta_omega_hz = spinlock_offset_hz - residue_offset_hz
 
-    # Effective offset during spin-lock
-    # The spin-lock carrier is moved to cnst30 from the original carrier
-    delta_omega_hz = cnst30_hz - residue_offset_hz
+    # arctan2 handles delta_omega_hz == 0 directly (-> pi/2 = 90 deg) with no discontinuity
+    theta_effective_rad = np.arctan2(omega1_hz, np.abs(delta_omega_hz))
+    return float(np.degrees(theta_effective_rad))
 
-    # theta = arctan(omega1 / |delta_omega|)
-    if np.isclose(delta_omega_hz, 0.0, atol=0.1):
-        # Residue is at the spin-lock carrier position
-        theta_effective_deg = 90.0
-    else:
-        theta_effective_rad = np.arctan2(omega1_hz, np.abs(delta_omega_hz))
-        theta_effective_deg = np.degrees(theta_effective_rad)
 
-    return theta_effective_deg
+def calculate_R2_and_error_from_R1_R1rho(
+    R1: float,
+    R1rho: float,
+    theta_deg: float,
+    R1_err: float = 0.0,
+    R1rho_err: float = 0.0,
+) -> tuple[float, float]:
+    """
+    Invert the rotating-frame relaxation relation for R2_eff and its propagated error.
+
+    From ``R1rho = R1 * cos^2(theta) + R2_eff * sin^2(theta)``, this returns:
+        ``R2_eff = (R1rho - R1 * cos^2(theta)) / sin^2(theta)``
+    together with the first-order uncertainty assuming independent ``R1`` and ``R1rho``
+    errors:
+        ``sigma(R2_eff) = sqrt((sigma(R1rho) / sin^2(theta))^2
+                               + (sigma(R1) * cos^2(theta) / sin^2(theta))^2)``
+
+    Note:
+        Strictly, the inverted rate is ``R2_eff(omega_eff) = R2^0 + Rex(omega_eff)``.
+        It equals the exchange-free transverse rate ``R2^0`` only when chemical exchange
+        is absent or quenched by the spin-lock field.
+
+    Args:
+        R1: Longitudinal relaxation rate (s^-1)
+        R1rho: Rotating-frame relaxation rate (s^-1)
+        theta_deg: Effective tilt angle in degrees
+        R1_err: Standard error of R1 (s^-1)
+        R1rho_err: Standard error of R1rho (s^-1)
+
+    Returns:
+        Tuple ``(R2_eff, R2_eff_err)`` in s^-1
+    """
+    theta_rad = np.radians(theta_deg)
+    sin2_theta = np.sin(theta_rad) ** 2
+    cos2_theta = np.cos(theta_rad) ** 2
+
+    # Avoid division by zero for theta near 0 or 180 deg
+    if sin2_theta < 1e-6:
+        raise ValueError(f"Theta {theta_deg}° is too close to 0°, cannot calculate R2")
+
+    R2 = (R1rho - R1 * cos2_theta) / sin2_theta
+    dR2_dR1rho = 1.0 / sin2_theta
+    dR2_dR1 = -cos2_theta / sin2_theta
+    R2_err = float(np.sqrt((dR2_dR1rho * R1rho_err) ** 2 + (dR2_dR1 * R1_err) ** 2))
+    return float(R2), R2_err
 
 
 def calculate_R2_from_R1_R1rho(
@@ -72,31 +113,13 @@ def calculate_R2_from_R1_R1rho(
     theta_deg: float
 ) -> float:
     """
-    Calculate R2 from R1 and R1rho using the tilt angle relationship.
+    Invert ``R1rho = R1 * cos^2(theta) + R2_eff * sin^2(theta)`` for ``R2_eff``.
 
-    R1rho = R1 * cos^2(theta) + R2 * sin^2(theta)
-
-    Solving for R2:
-    R2 = (R1rho - R1 * cos^2(theta)) / sin^2(theta)
-
-    Args:
-        R1: Longitudinal relaxation rate (s^-1)
-        R1rho: Rotating-frame relaxation rate (s^-1)
-        theta_deg: Tilt angle in degrees
-
-    Returns:
-        R2: Transverse relaxation rate (s^-1)
+    Strictly returns ``R2_eff(omega_eff) = R2^0 + Rex(omega_eff)`` (equal to ``R2^0``
+    when chemical exchange is absent or suppressed by the spin-lock). See
+    :func:`calculate_R2_and_error_from_R1_R1rho` when uncertainties are also needed.
     """
-    theta_rad = np.radians(theta_deg)
-    sin2_theta = np.sin(theta_rad) ** 2
-    cos2_theta = np.cos(theta_rad) ** 2
-
-    # Avoid division by zero for theta near 0
-    if sin2_theta < 1e-6:
-        raise ValueError(f"Theta {theta_deg}° is too close to 0°, cannot calculate R2")
-
-    R2 = (R1rho - R1 * cos2_theta) / sin2_theta
-
+    R2, _ = calculate_R2_and_error_from_R1_R1rho(R1, R1rho, theta_deg)
     return R2
 
 
@@ -116,8 +139,8 @@ def calculate_T2_from_T1rho(
     Args:
         r1_data: DataFrame with columns ['residue', 'R1', 'R1_err']
         r1rho_data: DataFrame with columns ['residue', 'R1rho', 'R1rho_err']
-        theta_deg: Nominal tilt angle in degrees (cnst28)
-        omega1_hz: Spin-lock field strength in Hz (cnst27)
+        theta_deg: Nominal tilt angle in degrees
+        omega1_hz: Spin-lock field strength in Hz
         carrier_ppm: 15N carrier position in ppm
         spec_freq_mhz: 1H spectrometer frequency in MHz
         peak_list: DataFrame with residue chemical shifts
@@ -168,7 +191,9 @@ def calculate_T2_from_T1rho(
         )
 
         try:
-            R2 = calculate_R2_from_R1_R1rho(R1, R1rho, theta_effective)
+            R2, R2_err = calculate_R2_and_error_from_R1_R1rho(
+                R1, R1rho, theta_effective, R1_err=R1_err, R1rho_err=R1rho_err
+            )
         except ValueError:
             # Skip this residue if calculation fails
             continue
@@ -178,18 +203,6 @@ def calculate_T2_from_T1rho(
         else:
             # Negative R2 is unphysical, skip
             continue
-
-        # Error propagation (simplified - assumes independent errors)
-        # dR2/dR1rho = 1/sin^2(theta)
-        # dR2/dR1 = -cos^2(theta)/sin^2(theta)
-        theta_rad = np.radians(theta_effective)
-        sin2_theta = np.sin(theta_rad) ** 2
-        cos2_theta = np.cos(theta_rad) ** 2
-
-        dR2_dR1rho = 1.0 / sin2_theta
-        dR2_dR1 = -cos2_theta / sin2_theta
-
-        R2_err = np.sqrt((dR2_dR1rho * R1rho_err) ** 2 + (dR2_dR1 * R1_err) ** 2)
 
         # T2 error: dT2/dR2 = -1000/R2^2
         T2_err = 1000.0 * R2_err / (R2 ** 2)

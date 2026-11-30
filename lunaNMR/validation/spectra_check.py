@@ -46,30 +46,38 @@ def _read(path):
     return dic, data, uc_f1, uc_f2
 
 
-def _nucleus_of(ux, uy) -> Optional[str]:
-    from lunaNMR.core.ps2d_config import nucleus_of_spectral_window
-    return nucleus_of_spectral_window(sum(ux.ppm_limits()) / 2.0, sum(uy.ppm_limits()) / 2.0)
+def _nucleus_of(ux, uy, dic=None, data=None, fmt='pipe') -> Optional[str]:
+    from lunaNMR.integrators.inplace_advanced_nmr_integrator import detect_nucleus_type
+    return detect_nucleus_type(
+        nmr_dict=dic, nmr_data=data, nmr_format=fmt, ux=ux, uy=uy
+    )
 
 
-def _window_of(ux, uy) -> Tuple[float, float]:
+def _window_of(ux, uy, dic=None, data=None, fmt='pipe') -> Tuple[float, float]:
     from lunaNMR.core.ps2d_config import PS2DConfig
-    config = PS2DConfig(_nucleus_of(ux, uy) or '15N')
+    config = PS2DConfig(_nucleus_of(ux, uy, dic=dic, data=data, fmt=fmt) or '15N')
     return config.search_window_f2, config.search_window_f1
 
 
 def search_window(path) -> Tuple[float, float]:
     """(1H, indirect) window in ppm the pipeline searches a listed peak in on this
     spectrum: its nucleus's, from the PS2D config; 15N's when the axes name no nucleus."""
-    _, _, uy, ux = _read(path)
-    return _window_of(ux, uy)
+    from lunaNMR.integrators.inplace_advanced_nmr_integrator import read_nmr_2d
+    dic, data, uy, ux, fmt = read_nmr_2d(path)
+    return _window_of(ux, uy, dic=dic, data=data, fmt=fmt)
 
 
-def estimate_noise(data: np.ndarray, uy, ux) -> float:
+def estimate_noise(data: np.ndarray, uy, ux, dic=None, fmt='pipe') -> float:
     """The spectrum's noise level as the pipeline measures it
     (core_integrator.spectrum_noise_level), so that a threshold in sigma here is the
     threshold a series detects at."""
     from lunaNMR.core.core_integrator import spectrum_noise_level
-    noise = float(spectrum_noise_level(data, ux.ppm_scale(), uy.ppm_scale(), _nucleus_of(ux, uy)))
+    noise = float(
+        spectrum_noise_level(
+            data, ux.ppm_scale(), uy.ppm_scale(),
+            _nucleus_of(ux, uy, dic=dic, data=data, fmt=fmt),
+        )
+    )
     if noise > 0:
         return noise
     # A spectrum with no noise at all turns every S/N into a division by zero. Floor it
@@ -90,9 +98,10 @@ def _box_max(data: np.ndarray, iy: int, ix: int) -> float:
 def peak_heights(path, peaks: Sequence[Tuple[str, float, float]]) -> Tuple[np.ndarray, float]:
     """Maximum in a 7x7 box at each peak, plus the noise level. Not a fit — see module docstring.
     A peak outside the spectral window has no box and reads NaN."""
-    _, data, uy, ux = _read(path)
+    from lunaNMR.integrators.inplace_advanced_nmr_integrator import read_nmr_2d
+    dic, data, uy, ux, fmt = read_nmr_2d(path)
     heights = np.array([_box_max(data, uy(y, 'ppm'), ux(x, 'ppm')) for _, x, y in peaks])
-    return heights, estimate_noise(data, uy, ux)
+    return heights, estimate_noise(data, uy, ux, dic=dic, fmt=fmt)
 
 
 def assess_registration(path, peaks: Sequence[Tuple[str, float, float]],
@@ -124,15 +133,16 @@ def _capture(path, peaks) -> Dict:
     """How many listed peaks have a real local extremum within the search window: a
     maximum above the threshold, or a minimum below its negative, as the pipeline detects."""
     from scipy.ndimage import maximum_filter, minimum_filter
-    _, data, uy, ux = _read(path)
-    noise = estimate_noise(data, uy, ux)
+    from lunaNMR.integrators.inplace_advanced_nmr_integrator import read_nmr_2d
+    dic, data, uy, ux, fmt = read_nmr_2d(path)
+    noise = estimate_noise(data, uy, ux, dic=dic, fmt=fmt)
     magnitude = np.abs(data)
     local = (((data == maximum_filter(data, size=5)) & (data > _DETECT_SNR * noise))
              | ((data == minimum_filter(data, size=5)) & (data < -_DETECT_SNR * noise)))
     iy, ix = np.where(local)
     found_y = np.array([uy.ppm(i) for i in iy])
     found_x = np.array([ux.ppm(i) for i in ix])
-    window = _window_of(ux, uy)
+    window = _window_of(ux, uy, dic=dic, data=data, fmt=fmt)
     captured = sum(1 for _, x, y in peaks
                    if ((np.abs(found_x - x) <= window[0])
                        & (np.abs(found_y - y) <= window[1])).any())

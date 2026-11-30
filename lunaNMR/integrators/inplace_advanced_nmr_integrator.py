@@ -75,6 +75,101 @@ def _build_ppm_unit_converters(nmr_dict, nmr_data, nmr_format):
     return uc_f1, uc_f2
 
 
+def _parse_nucleus_label(label):
+    """Map an NMR axis nucleus label to '15N', '13C', 'other', or None (generic/absent)."""
+    if not label:
+        return None
+    s = str(label).strip().upper()
+    if not s:
+        return None
+    if s in ('15N', 'N15', 'N') or s.startswith('15N'):
+        return '15N'
+    if s in ('13C', 'C13', 'C', 'CO', 'CA', 'CB', 'CG', 'CD', 'CE', 'CH', 'CH3') or s.startswith('13C'):
+        return '13C'
+    if s in ('1H', 'H1', 'H', 'HN', 'HA', 'HB', '2H', 'D', '19F', 'F19', '31P', 'P31'):
+        return 'other'
+    return None
+
+
+def detect_nucleus_type(nmr_dict=None, nmr_data=None, nmr_format='pipe',
+                        ux=None, uy=None, x_center=None, y_center=None):
+    """Detect the indirect-dimension nucleus ('15N', '13C', or None) from a 2D spectrum.
+
+    Resolution order:
+    1. Explicit indirect-axis (F1) nucleus label from the file header (NMRPipe
+       ``FDF1LABEL``, Bruker ``acqu2s['NUC1']``, SPARKY ``w1.nucleus``, Varian ``dn``).
+    2. Larmor frequency ratio ``obs_f1 / obs_f2`` (``~0.1013`` for 15N/1H,
+       ``~0.2514`` for 13C/1H), from the header or unit converters.
+    3. Fallback to spectral-window ppm centers only when header metadata is absent
+       or uninformative.
+    """
+    obs_f1 = None
+    obs_f2 = None
+
+    if nmr_dict is not None and nmr_data is not None:
+        try:
+            if nmr_format == 'bruker':
+                udic = ng.bruker.guess_udic(nmr_dict, nmr_data, strip_fake=True)
+            elif nmr_format == 'sparky':
+                udic = ng.sparky.guess_udic(nmr_dict, nmr_data)
+            elif nmr_format == 'varian':
+                udic = ng.varian.guess_udic(nmr_dict, nmr_data)
+            else:
+                udic = ng.pipe.guess_udic(nmr_dict, nmr_data)
+
+            dim0 = udic.get(0, {})
+            dim1 = udic.get(1, {})
+            parsed = _parse_nucleus_label(dim0.get('label'))
+            if parsed in ('15N', '13C'):
+                return parsed
+            if parsed == 'other':
+                return None
+
+            obs_f1 = dim0.get('obs')
+            obs_f2 = dim1.get('obs')
+        except Exception:
+            pass
+
+    if obs_f1 is None and uy is not None:
+        obs_f1 = getattr(uy, '_obs', None)
+    if obs_f2 is None and ux is not None:
+        obs_f2 = getattr(ux, '_obs', None)
+
+    try:
+        if obs_f1 is not None and obs_f2 is not None:
+            f1_val = float(obs_f1)
+            f2_val = float(obs_f2)
+            if np.isfinite(f1_val) and np.isfinite(f2_val) and f1_val > 1.0 and f2_val > 1.0:
+                ratio = f1_val / f2_val
+                if 0.095 <= ratio <= 0.110:
+                    return '15N'
+                if 0.240 <= ratio <= 0.265:
+                    return '13C'
+                # Real spectrometer frequency (>200 MHz 1H) with non-15N/13C ratio
+                # (e.g. 1H-1H NOESY ~1.0, 31P ~0.405, 19F ~0.941): do not mislabel
+                if f2_val > 200.0:
+                    return None
+    except (TypeError, ValueError):
+        pass
+
+    if x_center is None and ux is not None:
+        try:
+            x_center = sum(ux.ppm_limits()) / 2.0
+        except Exception:
+            x_center = None
+    if y_center is None and uy is not None:
+        try:
+            y_center = sum(uy.ppm_limits()) / 2.0
+        except Exception:
+            y_center = None
+
+    if x_center is not None and y_center is not None:
+        from lunaNMR.core.ps2d_config import nucleus_of_spectral_window
+        return nucleus_of_spectral_window(x_center, y_center)
+
+    return None
+
+
 def read_nmr_2d(file_path):
     """Read a 2D NMR spectrum (NMRPipe, Bruker pdata, SPARKY .ucsf, or Varian .fid).
 
@@ -188,14 +283,11 @@ class InPlaceAdvancedNMRIntegrator:
 
     def _detect_nucleus_type(self):
         """
-        Automatically detect nucleus type based on spectral dimensions.
+        Automatically detect indirect-dimension nucleus type ('15N', '13C', or None).
 
-        Detection criteria:
-          15N-HSQC: X: 5-12 ppm, Y: 100-140 ppm (amide region)
-          13C-HSQC: X: -2-4 ppm, Y: 0-80 ppm (aliphatic region, aromatic excluded)
-
-        Returns:
-            str: '15N', '13C', or None (if cannot determine)
+        Prefers explicit file-header nucleus labels and Larmor frequency ratios
+        (``obs_f1 / obs_f2``), falling back to spectral ppm window centers only
+        when header metadata is absent or uninformative.
         """
         if self.ppm_x_axis is None or self.ppm_y_axis is None:
             return None
@@ -212,8 +304,13 @@ class InPlaceAdvancedNMRIntegrator:
             x_center = (x_min + x_max) / 2.0
             y_center = (y_min + y_max) / 2.0
 
-            from lunaNMR.core.ps2d_config import nucleus_of_spectral_window
-            return nucleus_of_spectral_window(x_center, y_center)
+            return detect_nucleus_type(
+                nmr_dict=self.nmr_dict,
+                nmr_data=self.nmr_data,
+                nmr_format=getattr(self, '_nmr_format', 'pipe'),
+                x_center=x_center,
+                y_center=y_center,
+            )
 
         except Exception as e:
             log_warning(f"Error during nucleus auto-detection: {e}")

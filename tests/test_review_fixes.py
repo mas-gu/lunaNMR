@@ -571,3 +571,103 @@ class TestCoreBatchUndoPackagesGH:
         cmd.undo()
         assert list(mw.integrator.peak_list["peak_id"]) == [1, 2, 3]
 
+
+class TestT1rhoAndNucleusDetectionFixes:
+    def test_t1rho_theta_is_continuous_near_90_deg_without_snapping(self):
+        from lunaNMR.utils.t1rho_calculator import calculate_per_residue_theta
+
+        # Exact 90 deg at carrier gives 90.0 deg cleanly
+        assert calculate_per_residue_theta(
+            residue_ppm=118.0, carrier_ppm=118.0, omega1_hz=2000.0,
+            theta_nominal_deg=90.0, spec_freq_mhz=600.0,
+        ) == pytest.approx(90.0)
+
+        # 89.95 deg must NOT snap to 90.0 deg (old isclose atol=0.1 bug)
+        t_near = calculate_per_residue_theta(
+            residue_ppm=118.0, carrier_ppm=118.0, omega1_hz=2000.0,
+            theta_nominal_deg=89.95, spec_freq_mhz=600.0,
+        )
+        assert t_near == pytest.approx(89.95, abs=1e-6)
+
+    def test_t1rho_r2_and_error_co_located(self):
+        from lunaNMR.utils.t1rho_calculator import (
+            calculate_R2_and_error_from_R1_R1rho,
+            calculate_R2_from_R1_R1rho,
+        )
+
+        theta = 60.0
+        sin2 = np.sin(np.radians(theta)) ** 2
+        cos2 = np.cos(np.radians(theta)) ** 2
+        r1, r1_err = 1.5, 0.05
+        r2_true = 12.0
+        r1rho, r1rho_err = r1 * cos2 + r2_true * sin2, 0.2
+
+        r2, r2_err = calculate_R2_and_error_from_R1_R1rho(
+            r1, r1rho, theta, R1_err=r1_err, R1rho_err=r1rho_err
+        )
+        expected_err = np.sqrt((r1rho_err / sin2) ** 2 + (r1_err * cos2 / sin2) ** 2)
+        assert r2 == pytest.approx(r2_true)
+        assert r2 == pytest.approx(calculate_R2_from_R1_R1rho(r1, r1rho, theta))
+        assert r2_err == pytest.approx(expected_err)
+
+    def test_nucleus_detection_uses_header_and_larmor_ratio_for_aromatic_and_carbonyl_13c(self, tmp_path):
+        import nmrglue as ng
+        from lunaNMR.core.core_integrator import EnhancedVoigtIntegrator
+        from lunaNMR.core.ps2d_config import nucleus_of_spectral_window
+
+        # Aromatic 13C-HSQC sits inside the 15N ppm window (7.5 ppm 1H, 125 ppm 13C)
+        # Header label ('13C') and obs ratio (150.9/600.1) must identify it as 13C, not 15N
+        udic_arom = {
+            "ndim": 2,
+            0: {"size": 16, "complex": False, "encoding": "states", "time": False, "freq": True,
+                "sw": 3000.0, "obs": 150.9, "car": 150.9 * 125.0, "label": "13C"},
+            1: {"size": 32, "complex": False, "encoding": "direct", "time": False, "freq": True,
+                "sw": 3000.0, "obs": 600.1, "car": 600.1 * 7.5, "label": "1H"},
+        }
+        conv = ng.convert.converter()
+        conv.from_universal(udic_arom, np.zeros((16, 32), dtype="float32"))
+        arom_path = tmp_path / "aromatic_13c.ft"
+        ng.pipe.write(str(arom_path), *conv.to_pipe(), overwrite=True)
+
+        integ = EnhancedVoigtIntegrator()
+        assert integ._load_nmr_data_only(str(arom_path)) is True
+        assert integ.auto_detected_nucleus == "13C"
+
+        # Carbonyl 13C (175 ppm, width 20 ppm) with generic label 'F1' -> detected via obs ratio
+        udic_co = {
+            "ndim": 2,
+            0: {"size": 16, "complex": False, "encoding": "states", "time": False, "freq": True,
+                "sw": 150.9 * 20.0, "obs": 150.9, "car": 150.9 * 175.0, "label": "F1"},
+            1: {"size": 32, "complex": False, "encoding": "direct", "time": False, "freq": True,
+                "sw": 3000.0, "obs": 600.1, "car": 600.1 * 8.2, "label": "F2"},
+        }
+        conv = ng.convert.converter()
+        conv.from_universal(udic_co, np.zeros((16, 32), dtype="float32"))
+        co_path = tmp_path / "carbonyl_13c.ft"
+        ng.pipe.write(str(co_path), *conv.to_pipe(), overwrite=True)
+
+        integ2 = EnhancedVoigtIntegrator()
+        assert integ2._load_nmr_data_only(str(co_path)) is True
+        assert integ2.auto_detected_nucleus == "13C"
+
+        # Even ppm-only fallback must not classify carbonyl 175 ppm as 15N
+        assert nucleus_of_spectral_window(8.2, 175.0) == "13C"
+
+        # 1H-1H NOESY must return None, not falsely return 13C or 15N
+        udic_hh = {
+            "ndim": 2,
+            0: {"size": 16, "complex": False, "encoding": "states", "time": False, "freq": True,
+                "sw": 6000.0, "obs": 600.1, "car": 600.1 * 4.7, "label": "1H"},
+            1: {"size": 32, "complex": False, "encoding": "direct", "time": False, "freq": True,
+                "sw": 6000.0, "obs": 600.1, "car": 600.1 * 4.7, "label": "1H"},
+        }
+        conv = ng.convert.converter()
+        conv.from_universal(udic_hh, np.zeros((16, 32), dtype="float32"))
+        hh_path = tmp_path / "noesy_1h.ft"
+        ng.pipe.write(str(hh_path), *conv.to_pipe(), overwrite=True)
+
+        integ3 = EnhancedVoigtIntegrator()
+        assert integ3._load_nmr_data_only(str(hh_path)) is True
+        assert integ3.auto_detected_nucleus is None
+
+
