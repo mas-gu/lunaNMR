@@ -20,6 +20,7 @@ from PySide6.QtGui import QUndoCommand, QUndoStack
 from PySide6.QtCore import QObject, Signal
 import copy
 import logging
+import numpy as np
 import pandas as pd
 
 logger = logging.getLogger(__name__)
@@ -42,6 +43,7 @@ class DeletePeakCommand(QUndoCommand):
         self.peak_id = peak_id
         self.peak_type = peak_type
         self.snapshot = None  # Stored on first redo()
+        self.original_index = None
 
     def redo(self):
         """Execute deletion (called on first push and on redo)."""
@@ -51,14 +53,16 @@ class DeletePeakCommand(QUndoCommand):
             if integrator.peak_list is not None and 'peak_id' in integrator.peak_list.columns:
                 mask = integrator.peak_list['peak_id'] == self.peak_id
                 if mask.any():
+                    self.original_index = int(np.flatnonzero(mask.to_numpy())[0])
                     self.snapshot = integrator.peak_list[mask].iloc[0].to_dict()
-                    integrator.peak_list = integrator.peak_list[~mask]
+                    integrator.peak_list = integrator.peak_list[~mask].reset_index(drop=True)
                     logger.info(f"Deleted reference peak (peak_id={self.peak_id})")
 
         elif self.peak_type == 'detected':
-            # Find in list by peak_id, store snapshot, delete
+            # Find in list by peak_id, store snapshot and position, delete
             for i, peak in enumerate(integrator.fitted_peaks):
                 if peak.get('peak_id') == self.peak_id:
+                    self.original_index = i
                     self.snapshot = copy.deepcopy(peak)
                     del integrator.fitted_peaks[i]
                     logger.info(f"Deleted detected peak (peak_id={self.peak_id})")
@@ -67,7 +71,7 @@ class DeletePeakCommand(QUndoCommand):
         self._refresh_ui()
 
     def undo(self):
-        """Restore the deleted peak."""
+        """Restore the deleted peak at its original index."""
         if self.snapshot is None:
             logger.warning(f"Cannot undo delete: no snapshot for peak_id={self.peak_id}")
             return
@@ -75,14 +79,23 @@ class DeletePeakCommand(QUndoCommand):
         integrator = self.main_window.integrator
 
         if self.peak_type == 'reference':
-            # Re-insert row into DataFrame
             new_row = pd.DataFrame([self.snapshot])
-            integrator.peak_list = pd.concat([integrator.peak_list, new_row], ignore_index=True)
+            df = integrator.peak_list
+            if df is None or len(df) == 0 or self.original_index is None or self.original_index >= len(df):
+                integrator.peak_list = pd.concat([df, new_row], ignore_index=True) if df is not None else new_row
+            else:
+                idx = max(0, self.original_index)
+                integrator.peak_list = pd.concat(
+                    [df.iloc[:idx], new_row, df.iloc[idx:]], ignore_index=True
+                )
             logger.info(f"Restored reference peak (peak_id={self.peak_id})")
 
         elif self.peak_type == 'detected':
-            # Re-insert into list
-            integrator.fitted_peaks.append(copy.deepcopy(self.snapshot))
+            restored = copy.deepcopy(self.snapshot)
+            if self.original_index is not None and 0 <= self.original_index <= len(integrator.fitted_peaks):
+                integrator.fitted_peaks.insert(self.original_index, restored)
+            else:
+                integrator.fitted_peaks.append(restored)
             logger.info(f"Restored detected peak (peak_id={self.peak_id})")
 
         self._refresh_ui()
@@ -124,14 +137,15 @@ class DeleteMultiplePeaksCommand(QUndoCommand):
                 if integrator.peak_list is not None and 'peak_id' in integrator.peak_list.columns:
                     mask = integrator.peak_list['peak_id'] == peak_id
                     if mask.any():
+                        idx = int(np.flatnonzero(mask.to_numpy())[0])
                         snapshot = integrator.peak_list[mask].iloc[0].to_dict()
-                        self.snapshots.append({'type': 'reference', 'data': snapshot})
-                        integrator.peak_list = integrator.peak_list[~mask]
+                        self.snapshots.append({'type': 'reference', 'index': idx, 'data': snapshot})
+                        integrator.peak_list = integrator.peak_list[~mask].reset_index(drop=True)
 
             elif peak_type == 'detected':
                 for i, peak in enumerate(integrator.fitted_peaks):
                     if peak.get('peak_id') == peak_id:
-                        self.snapshots.append({'type': 'detected', 'data': copy.deepcopy(peak)})
+                        self.snapshots.append({'type': 'detected', 'index': i, 'data': copy.deepcopy(peak)})
                         del integrator.fitted_peaks[i]
                         break
 
@@ -139,15 +153,26 @@ class DeleteMultiplePeaksCommand(QUndoCommand):
         self._refresh_ui()
 
     def undo(self):
-        """Restore all deleted peaks."""
+        """Restore all deleted peaks at their original indices."""
         integrator = self.main_window.integrator
 
-        for snapshot in self.snapshots:
+        for snapshot in reversed(self.snapshots):
+            idx = snapshot.get('index')
             if snapshot['type'] == 'reference':
                 new_row = pd.DataFrame([snapshot['data']])
-                integrator.peak_list = pd.concat([integrator.peak_list, new_row], ignore_index=True)
+                df = integrator.peak_list
+                if df is None or len(df) == 0 or idx is None or idx >= len(df):
+                    integrator.peak_list = pd.concat([df, new_row], ignore_index=True) if df is not None else new_row
+                else:
+                    integrator.peak_list = pd.concat(
+                        [df.iloc[:max(0, idx)], new_row, df.iloc[max(0, idx):]], ignore_index=True
+                    )
             elif snapshot['type'] == 'detected':
-                integrator.fitted_peaks.append(copy.deepcopy(snapshot['data']))
+                restored = copy.deepcopy(snapshot['data'])
+                if idx is not None and 0 <= idx <= len(integrator.fitted_peaks):
+                    integrator.fitted_peaks.insert(idx, restored)
+                else:
+                    integrator.fitted_peaks.append(restored)
 
         logger.info(f"Restored {len(self.snapshots)} peaks")
         self._refresh_ui()

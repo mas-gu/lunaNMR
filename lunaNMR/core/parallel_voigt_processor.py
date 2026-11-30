@@ -290,11 +290,13 @@ class ParallelVoigtProcessor:
                         # Save original config values BEFORE try block (guarantees they're defined)
                         old_radF1 = config.radF1
                         old_radF2 = config.radF2
+                        old_stats = getattr(self.original_fitter.parent, 'spectrum_statistics', None)
                         result = None
                         try:
-                            # Temporarily update config for this fit
+                            # Temporarily update config and PASS 1 statistics for parity with parallel workers
                             config.radF1 = radF1
                             config.radF2 = radF2
+                            self.original_fitter.parent.spectrum_statistics = spectrum_statistics
 
                             # Fit the peak using full PS2D 2D fitting
                             result = self.original_fitter.parent.enhanced_peak_fitting(
@@ -305,9 +307,10 @@ class ParallelVoigtProcessor:
                         except Exception:
                             pass  # Silently handle exceptions during optimization
                         finally:
-                            # Always restore config (guaranteed to have old values)
+                            # Always restore config and statistics
                             config.radF1 = old_radF1
                             config.radF2 = old_radF2
+                            self.original_fitter.parent.spectrum_statistics = old_stats
 
                         return result
 
@@ -1331,10 +1334,18 @@ def _parallel_cluster_worker(cluster_task):
             assignment = cluster_assignments[0]
             peak_number = cluster_peak_numbers[0]
 
-            # Fit using enhanced_peak_fitting (single-peak 2D fitting)
+            all_reference_linewidths = cluster_task['shared_context'].get('reference_linewidths')
+            isolated_ref_lw = ({assignment: all_reference_linewidths[assignment]}
+                               if all_reference_linewidths and assignment in all_reference_linewidths
+                               else None)
+
+            # Pass only this cluster's own peak dict so disjoint/locked clustering is preserved,
+            # and pass reference_positions / reference_linewidths just like multi-peak clusters.
             result = worker_integrator.enhanced_peak_fitting(
                 peak_x, peak_y, assignment,
-                all_peaks_context=cluster_task['shared_context']['all_peaks_context']
+                all_peaks_context=cluster_dicts,
+                reference_positions=cluster_task['shared_context'].get('reference_positions'),
+                reference_linewidths=isolated_ref_lw,
             )
 
             if result:

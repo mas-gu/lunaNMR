@@ -147,19 +147,17 @@ def calculate_hetnoe_from_intensities(saturated_data: Dict[str, float],
         # model-free fit. Propagating one term understates the error, but it is
         # measured rather than invented.
         if saturated_errors is not None or unsaturated_errors is not None:
-            I_sat_err = (saturated_errors or {}).get(res_id, 0)
-            I_unsat_err = (unsaturated_errors or {}).get(res_id, 0)
+            I_sat_err = (saturated_errors or {}).get(res_id, 0.0)
+            I_unsat_err = (unsaturated_errors or {}).get(res_id, 0.0)
 
-            # Error propagation for ratio
-            rel_err_sat = I_sat_err / I_sat if I_sat != 0 else 0
-            rel_err_unsat = I_unsat_err / I_unsat if I_unsat != 0 else 0
-
-            # abs(noe): a flexible residue's saturated peak is negative, and an error
-            # bar is a magnitude.
-            noe_err = abs(noe) * np.sqrt(rel_err_sat**2 + rel_err_unsat**2)
+            # Exact first-order propagation of R = I_sat / I_unsat (valid at I_sat == 0):
+            # sigma_R = sqrt((sigma_sat / I_unsat)^2 + (R * sigma_unsat / I_unsat)^2)
+            noe_err = float(np.sqrt(
+                (I_sat_err / I_unsat) ** 2 + (noe * I_unsat_err / I_unsat) ** 2
+            ))
         else:
-            # Estimate 2% error if not provided (typical for well-measured peaks)
-            noe_err = abs(noe) * 0.02
+            # Estimate 2% error if not provided; at noe == 0, thermal noise is ~2% of I_unsat
+            noe_err = 0.02 if noe == 0 else abs(noe) * 0.02
 
         noe_values[res_id] = {
             'value': noe,

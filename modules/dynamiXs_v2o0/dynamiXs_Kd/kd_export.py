@@ -85,6 +85,7 @@ def export_global_fit(base_path, fits, global_fit, obs, P0):
         'unit': _UNIT.get(obs, ''),
         'global_Kd': _none_if_nonfinite(g.get('Kd')),
         'global_Kd_err': _none_if_nonfinite(g.get('Kd_err')),
+        'reliable': g.get('reliable'),
         'residues': residues,
     }
     with open(json_path, 'w') as fh:

@@ -89,7 +89,7 @@ class TestARunWithUnstatedUnitsIsRefusedOnThePage:
         assert page.worker.wait(300_000), "the fit did not finish"
         app.processEvents()
         fit = json.loads(Path(page.last_json_file).read_text())
-        assert fit["global"]["intensity"]["Kd"] == pytest.approx(11.67, rel=0.01)
+        assert fit["global"]["intensity"]["Kd"] == pytest.approx(12.10, rel=0.01)
 
 
 class TestUnitsComeOnlyFromThisInput:

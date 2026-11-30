@@ -762,6 +762,12 @@ class ProjectManager:
         integrator = getattr(mw, 'integrator', None)
         if integrator is not None:
             integrator.peak_list = None
+            integrator.nmr_data = None
+            integrator.ppm_x_axis = None
+            integrator.ppm_y_axis = None
+            integrator.fitted_peaks = []
+        mw.current_nmr_file = None
+        mw.current_peak_file = None
         mw.last_fitting_results = None
         mw.current_voigt_result = None
         mw.saved_series = {}

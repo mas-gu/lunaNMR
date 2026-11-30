@@ -1116,7 +1116,7 @@ class T1T2FittingPage(BasePage):
         acq_grid.addWidget(create_label("Field 1"), 0, 1)
         acq_grid.addWidget(create_label("Field 2"), 0, 2)
         rows = (("Tilt angle θ (cnst28):", "theta", lambda: create_double_spin_box(
-                    45.0, 1.0, 89.0, 1, " °", width=110)),
+                    45.0, 1.0, 90.0, 1, " °", width=110)),
                 ("Spin-lock ω₁ (cnst27):", "omega1", lambda: create_double_spin_box(
                     2000.0, 100.0, 10000.0, 3, " Hz", width=110)),
                 ("¹⁵N carrier (O3):", "carrier", self._create_carrier_spin))
@@ -1264,7 +1264,8 @@ class T1T2FittingPage(BasePage):
         amp_layout = create_h_layout(SPACING_SM)
         amp_row.setLayout(amp_layout)
         amp_layout.addWidget(create_label("Initial Amplitude:"))
-        self.amp_spin = create_double_spin_box(5.0, 0.001, 1000.0, 3, width=100)
+        self.amp_spin = create_double_spin_box(0.0, 0.0, 1e12, 3, width=110)
+        self.amp_spin.setSpecialValueText("Auto")
         amp_layout.addWidget(self.amp_spin)
         amp_layout.addStretch()
         advanced_layout.addWidget(amp_row)
@@ -1453,7 +1454,7 @@ class T1T2FittingPage(BasePage):
             experiment_type=exp_type,
             results_prefix=f"{run_prefix}_{field_name}_{exp_type}",
             multicore=True,
-            initial_amplitude=self.amp_spin.value(),
+            initial_amplitude=None if self.amp_spin.value() == 0.0 else self.amp_spin.value(),
             initial_decay=self.time_spin.value() * MS_TO_UNITS[time_units],
             time_units=time_units,
             n_bootstrap=self.boot_spin.value(),
@@ -2766,9 +2767,10 @@ class IntegratedAnalysisPage(BasePage):
         fit_layout = create_grid_layout(SPACING_SM, SPACING_XS)
         fit_grid.setLayout(fit_layout)
 
-        # Initial amplitude guess
+        # Initial amplitude guess (0 = Auto, data-driven from each residue)
         fit_layout.addWidget(create_label("Initial amplitude:"), 0, 0)
-        self.init_amp_spin = create_double_spin_box(5.0, 0.001, 1000.0, 3, width=80)
+        self.init_amp_spin = create_double_spin_box(0.0, 0.0, 1e12, 3, width=90)
+        self.init_amp_spin.setSpecialValueText("Auto")
         fit_layout.addWidget(self.init_amp_spin, 0, 1)
 
         # Initial T1/T2 time constant guess
@@ -3172,7 +3174,7 @@ class IntegratedAnalysisPage(BasePage):
             analysis_method=method,
             r_nh=self.rnh_spin.value(),
             csa=self.csa_spin.value(),
-            initial_amplitude=self.init_amp_spin.value(),
+            initial_amplitude=None if self.init_amp_spin.value() == 0.0 else self.init_amp_spin.value(),
             initial_t1=self.init_t1_spin.value(),
             initial_t2=self.init_t2_spin.value(),
             n_bootstrap=self.t1_boot_spin.value(),

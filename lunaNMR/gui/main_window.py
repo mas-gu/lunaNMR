@@ -3840,6 +3840,8 @@ class LunaNMRMainWindow(BaseWindow):
                 raise RuntimeError("Integrator returned False - file loading failed")
 
             self.current_nmr_file = file_path
+            if getattr(self, 'undo_manager', None) is not None:
+                self.undo_manager.on_file_load()
 
             self.update_file_status_labels(nmr_file=file_path, peak_file=self.current_peak_file)
 
@@ -3885,6 +3887,8 @@ class LunaNMRMainWindow(BaseWindow):
 
             self.current_peak_file = file_path
             self.peak_list_from_detection = False
+            if getattr(self, 'undo_manager', None) is not None:
+                self.undo_manager.on_file_load()
 
             self.update_file_status_labels(nmr_file=self.current_nmr_file, peak_file=file_path)
 
@@ -6760,12 +6764,14 @@ Developed using Python with PySide6, matplotlib, numpy, pandas, and scipy.
         if self.last_fitting_results:
             logger.info(f"Synced {len(self.last_fitting_results)} fit results to integrator.fitted_peaks")
 
-        # Refresh spectrum display if NMR file is loaded
+        # Refresh spectrum display if NMR file is loaded, else clear stale plot
         if self.current_nmr_file and Path(self.current_nmr_file).exists():
             try:
                 self.load_nmr_file(self.current_nmr_file)
             except Exception as e:
                 logger.warning(f"Could not reload spectrum: {e}")
+        elif getattr(self, 'spectrum_plotter', None) is not None:
+            self.spectrum_plotter.clear()
 
         # Rebuild fit-region grids and surfaces now that the spectrum is loaded
         if self.last_fitting_results:
@@ -6774,23 +6780,30 @@ Developed using Python with PySide6, matplotlib, numpy, pandas, and scipy.
             except Exception as e:
                 logger.warning(f"Could not reconstruct fit arrays: {e}")
 
-        # Update peak navigator with reference peaks and fit results
-        if hasattr(self, 'peak_navigator'):
+        # Update peak navigator with reference peaks and fit results (or clear if empty)
+        if hasattr(self, 'peak_navigator') and self.peak_navigator is not None:
             if self.integrator.peak_list is not None:
                 self.peak_navigator.load_reference_peaks(self.integrator.peak_list)
+            else:
+                self.peak_navigator.load_reference_peaks([])
 
             if self.last_fitting_results:
                 self.peak_navigator.load_detected_peaks(self.last_fitting_results)
             else:
                 self.peak_navigator.refresh_peak_list()
 
-        # Update Voigt analysis plotter if fit results exist
+        # Update Voigt analysis plotter if fit results exist, else show placeholder
         if self.last_fitting_results:
             try:
                 self._show_first_successful_fit()
                 logger.info(f"Loaded {len(self.last_fitting_results)} fit results into Voigt plotter")
             except Exception as e:
                 logger.warning(f"Could not update Voigt plotter: {e}")
+        else:
+            if getattr(self, 'voigt_2d_plotter', None) is not None:
+                self.voigt_2d_plotter.show_placeholder("Select a peak to view Voigt analysis")
+            if getattr(self, 'voigt_3d_plotter', None) is not None:
+                self.voigt_3d_plotter.show_placeholder("Select a peak to view 3D Voigt analysis")
 
         # Apply restored Spectral Inspector state to an already-open window - emptied when
         # the project holds none; a not-yet-opened one picks it up on the next

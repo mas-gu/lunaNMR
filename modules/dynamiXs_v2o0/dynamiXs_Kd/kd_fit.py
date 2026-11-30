@@ -133,15 +133,20 @@ def kd_outliers(kd_by_name, z_max=3.0, conc_range=None):
     # — the ones nearest a real Kd sit furthest from a nonsense median. Refuse to gate
     # and say so loudly instead.
     lo, hi = _credible_kd_window(conc_range)
-    if lo is not None and not (lo <= median_kd <= hi):
+    outside = {n: v for n, v in usable.items() if not (lo <= v <= hi)} if lo else {}
+    # A centre is untrustworthy when the median itself is outside the resolvable window,
+    # OR when at least half the pool sits outside it (two-sided implausibility — e.g.
+    # residues pinned at both 1e-13 and 1e5 — leaves the median inside even though half
+    # the fits are meaningless).
+    if lo is not None and (not (lo <= median_kd <= hi) or len(outside) * 2 >= len(usable)):
         stats['median_credible'] = False
         stats['credible_window'] = [lo, hi]
         stats['verdict'] = (
-            f"THIS FIT MAKES NO SENSE: the typical residue fits Kd = {median_kd:.3g}, "
-            f"outside the {lo:.3g}-{hi:.3g} range this titration can resolve. Most "
-            f"per-residue fits are meaningless, not just a few outliers, so no Kd from "
-            f"this dataset should be reported. Outlier exclusion was skipped — there is "
-            f"no trustworthy centre to measure deviation from.")
+            f"THIS FIT MAKES NO SENSE: the typical residue fits Kd = {median_kd:.3g} "
+            f"({len(outside)}/{len(usable)} residues outside the {lo:.3g}-{hi:.3g} range "
+            f"this titration can resolve). Most per-residue fits are meaningless, not just "
+            f"a few outliers, so no Kd from this dataset should be reported. Outlier "
+            f"exclusion was skipped — there is no trustworthy centre to measure deviation from.")
         return {}, stats
 
     # Physics before statistics. A residue whose own Kd lies outside the window this
@@ -149,7 +154,6 @@ def kd_outliers(kd_by_name, z_max=3.0, conc_range=None):
     # spread-based test cannot catch it, because the same bad fits that produce these
     # values also widen the MAD that is supposed to exclude them. On one real dataset the
     # MAD admitted everything from 0.11 to 71000 while the titration topped out at 150.
-    outside = {n: v for n, v in usable.items() if not (lo <= v <= hi)} if lo else {}
     stats['outside_window'] = {n: float(v) for n, v in outside.items()}
     if lo:
         stats['credible_window'] = [lo, hi]
@@ -212,7 +216,9 @@ def _preferred_error(analytic, bootstrapped):
 def fit_residue_csp(L, csp, P0, kd_init=None, n_bootstrap=0):
     """Fit one residue's CSP isotherm: Δδ_obs = Δδ_max · fraction_bound(L,P0,Kd)."""
     L, y = _clean(L, csp)
-    if len(L) < _MIN_POINTS or np.all(y == 0):
+    # L=0 gives csp_model(0)==0 identically, so 2 free parameters (dd_max, Kd)
+    # need at least 3 non-zero concentration points for >= 1 degree of freedom.
+    if len(L) < _MIN_POINTS or int(np.count_nonzero(L > 0)) < 3 or np.all(y == 0):
         return {'success': False, 'reason': 'too few points or no shift'}
     kd0 = kd_init if kd_init else max(np.max(L) / 2.0, 1.0)
     dd0 = max(float(np.max(y)), 1e-6)
@@ -250,7 +256,8 @@ def fit_residue_intensity(L, obs, P0=None, kd_init=None, n_bootstrap=0):
     all fitted. P0 is unused (kept for signature parity with the CSP fitter).
     """
     L, y = _clean(L, obs)
-    if len(L) < _MIN_POINTS:
+    # Three free parameters (I0, I_inf, Kd) need at least 4 points for >= 1 DOF.
+    if len(L) < 4:
         return {'success': False, 'reason': 'too few points'}
     if np.ptp(y) <= 1e-12 * max(float(np.max(np.abs(y))), 1.0):
         # No decay to put a Kd on: any Kd fits a flat line, and the optimiser would
@@ -299,7 +306,7 @@ def _bootstrap_intensity(L, y, I0, I_inf, kd, hi, n):
                 i0s.append(popt[0]); infs.append(popt[1]); kds.append(popt[2])
             except Exception:
                 continue
-        sd = lambda a: float(np.std(a)) if a else np.nan
+        sd = lambda a: float(np.std(a, ddof=1)) if len(a) >= 2 else np.nan
         return sd(i0s), sd(infs), sd(kds)
     except Exception:
         return np.nan, np.nan, np.nan
@@ -318,8 +325,8 @@ def _bootstrap_csp(L, y, P0, dd, kd, n):
                 dds.append(popt[0]); kds.append(popt[1])
             except Exception:
                 continue
-        return (float(np.std(dds)) if dds else np.nan,
-                float(np.std(kds)) if kds else np.nan)
+        return (float(np.std(dds, ddof=1)) if len(dds) >= 2 else np.nan,
+                float(np.std(kds, ddof=1)) if len(kds) >= 2 else np.nan)
     except Exception:
         return np.nan, np.nan
 
@@ -545,7 +552,7 @@ def _bootstrap_global_intensity(L, series, masks, names, popt, lo, hi, n):
                 kds.append(resb.x[0])
             except Exception:
                 continue
-        return float(np.std(kds)) if kds else float('nan')
+        return float(np.std(kds, ddof=1)) if len(kds) >= 2 else float('nan')
     except Exception:
         return float('nan')
 
@@ -745,7 +752,8 @@ def run_kd_analysis_with_params(params, progress_callback=None):
     if 'csp' in observables and len(csp_for_global) >= 2:
         global_fit['csp'] = fit_global_kd_csp(csp_for_global, L, P0)
     if 'intensity' in observables and len(intensity_for_global) >= 2:
-        global_fit['intensity'] = fit_global_kd_intensity(intensity_for_global, L)
+        global_fit['intensity'] = fit_global_kd_intensity(
+            intensity_for_global, L, n_bootstrap=n_boot)
 
     data = {
         # `concentrations` here is the L the fit actually used, i.e. post-conversion.
@@ -801,7 +809,8 @@ def run_kd_analysis_with_params(params, progress_callback=None):
     with open(json_file, 'w') as f:
         json.dump(json_safe(data), f, indent=2)
     results_file = os.path.join(params['output_dir'], f"{prefix}_kd_results.txt")
-    _write_results_txt(results_file, fits, global_fit, observables)
+    _write_results_txt(results_file, fits, global_fit, observables,
+                       quality_warnings=quality_warnings)
 
     # Importable binding-parameters JSON, so re-running needs no manual re-entry.
     # The run's own params, in the units the caller gave: `concs` has already had
@@ -817,8 +826,10 @@ def run_kd_analysis_with_params(params, progress_callback=None):
             'quality_warnings': quality_warnings}
 
 
-def _write_results_txt(path, fits, global_fit, observables):
+def _write_results_txt(path, fits, global_fit, observables, quality_warnings=None):
     with open(path, 'w') as f:
+        for warn in (quality_warnings or ()):
+            f.write(f"# WARNING: {warn}\n")
         def _gerr(g):
             e = g.get('Kd_err')
             return f" ± {e:.4g}" if isinstance(e, (int, float)) else ""

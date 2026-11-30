@@ -15,7 +15,7 @@ import tempfile
 
 def fit_relaxation_data(input_csv: str,
                         experiment_type: str = 'T1',
-                        initial_amplitude: float = 5.0,
+                        initial_amplitude: Optional[float] = None,
                         initial_time_constant: float = 100.0,
                         n_bootstrap: int = 1000,
                         error_method: str = 'analytical',
@@ -160,7 +160,7 @@ def _parse_fit_results_file(results_file: str, param_name: str = 'T1') -> Dict[s
 
 
 def run_t1_fitting(input_csv: str,
-                   initial_amplitude: float = 5.0,
+                   initial_amplitude: Optional[float] = None,
                    initial_t1: float = 800.0,
                    n_bootstrap: int = 1000,
                    error_method: str = 'analytical',
@@ -216,7 +216,7 @@ def run_t1_fitting(input_csv: str,
 
 
 def run_t2_fitting(input_csv: str,
-                   initial_amplitude: float = 5.0,
+                   initial_amplitude: Optional[float] = None,
                    initial_t2: float = 100.0,
                    n_bootstrap: int = 1000,
                    error_method: str = 'analytical',

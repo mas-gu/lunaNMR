@@ -114,7 +114,7 @@ class T1T2FittingParams:
     experiment_type: str = "T1"  # "T1" or "T2"
     results_prefix: str = ""
     multicore: bool = True
-    initial_amplitude: float = 1.0
+    initial_amplitude: Optional[float] = None
     initial_decay: float = 1000.0  # in time_units
     time_units: str = "ms"  # units of the series' delays
     n_bootstrap: int = 1000
@@ -574,7 +574,7 @@ class IntegratedAnalysisParams:
     csa: float = CSA_N_PPM
 
     # Fitting parameters
-    initial_amplitude: float = 5.0
+    initial_amplitude: Optional[float] = None
     initial_t1: float = 800.0
     initial_t2: float = 100.0
     n_bootstrap: int = 1000

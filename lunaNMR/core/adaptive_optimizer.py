@@ -174,21 +174,46 @@ def _compute_composite_score_helper(result: Dict,
 
     # 2. Residual SNR component
     residuals = result.get('residuals', None)
-    if residuals is not None and len(residuals) > 0 and noise_level > 0:
+    if residuals is None:
+        region_2d = result.get('region_2d')
+        fitted_2d = result.get('fitted_2d_surface')
+        if (isinstance(region_2d, dict) and region_2d.get('intensity') is not None
+                and fitted_2d is not None):
+            try:
+                residuals = np.asarray(region_2d['intensity']) - np.asarray(fitted_2d)
+            except Exception:
+                residuals = None
+    if residuals is not None and np.size(residuals) > 0 and noise_level > 0:
         res_snr = np.std(residuals) / noise_level
         snr_score = 1.0 / (1.0 + abs(res_snr - 1.0))
     else:
         snr_score = 0.5
 
     # 3. Position stability component
-    fitted_x = result.get('pos_x') or result.get('pos_f2', initial_pos[0])
-    fitted_y = result.get('pos_y') or result.get('pos_f1', initial_pos[1])
+    fitted_x = next(
+        (result[k] for k in ('pos_x', 'pos_f2', 'center_x', 'peak_x')
+         if result.get(k) is not None),
+        initial_pos[0],
+    )
+    fitted_y = next(
+        (result[k] for k in ('pos_y', 'pos_f1', 'center_y', 'peak_y')
+         if result.get(k) is not None),
+        initial_pos[1],
+    )
     pos_shift = np.sqrt((fitted_x - initial_pos[0])**2 +
                        (fitted_y - initial_pos[1])**2)
     pos_score = 1.0 / (1.0 + 100 * pos_shift)
 
     # 4. Linewidth physicality component
-    lw_f1 = result.get('fwhm_f1') or result.get('lw_y', None)
+    lw_f1 = next(
+        (result[k] for k in ('fwhm_f1', 'lw_y', 'lw_total_f1')
+         if result.get(k) is not None),
+        None,
+    )
+    if lw_f1 is None and isinstance(result.get('y_fit'), dict):
+        yf = result['y_fit']
+        if yf.get('sigma') is not None and yf.get('gamma') is not None:
+            lw_f1 = float(yf['sigma']) + float(yf['gamma'])
     if lw_f1 is not None and config is not None:
         min_lw = getattr(config, 'min_linewidth_f1', 0.01)
         max_lw = getattr(config, 'max_linewidth_f1', 1.0)
@@ -723,7 +748,16 @@ class AdaptiveOptimizer:
         # 2. Residual SNR component (60%)
         # Target: residual_snr ≈ 1.0 (residuals should look like pure noise)
         residuals = result.get('residuals', None)
-        if residuals is not None and len(residuals) > 0 and self.noise_level > 0:
+        if residuals is None:
+            region_2d = result.get('region_2d')
+            fitted_2d = result.get('fitted_2d_surface')
+            if (isinstance(region_2d, dict) and region_2d.get('intensity') is not None
+                    and fitted_2d is not None):
+                try:
+                    residuals = np.asarray(region_2d['intensity']) - np.asarray(fitted_2d)
+                except Exception:
+                    residuals = None
+        if residuals is not None and np.size(residuals) > 0 and self.noise_level > 0:
             res_snr = np.std(residuals) / self.noise_level
             snr_score = 1.0 / (1.0 + abs(res_snr - 1.0))
         else:
@@ -731,15 +765,31 @@ class AdaptiveOptimizer:
 
         # 3. Position stability component (10%)
         # Penalize large shifts from initial position
-        fitted_x = result.get('pos_x') or result.get('pos_f2', initial_pos[0])
-        fitted_y = result.get('pos_y') or result.get('pos_f1', initial_pos[1])
+        fitted_x = next(
+            (result[k] for k in ('pos_x', 'pos_f2', 'center_x', 'peak_x')
+             if result.get(k) is not None),
+            initial_pos[0],
+        )
+        fitted_y = next(
+            (result[k] for k in ('pos_y', 'pos_f1', 'center_y', 'peak_y')
+             if result.get(k) is not None),
+            initial_pos[1],
+        )
         pos_shift = np.sqrt((fitted_x - initial_pos[0])**2 +
                            (fitted_y - initial_pos[1])**2)
         pos_score = 1.0 / (1.0 + 100 * pos_shift)
 
         # 4. Linewidth physicality component (10%)
         # Penalize if linewidth hits bounds
-        lw_f1 = result.get('fwhm_f1') or result.get('lw_y', None)
+        lw_f1 = next(
+            (result[k] for k in ('fwhm_f1', 'lw_y', 'lw_total_f1')
+             if result.get(k) is not None),
+            None,
+        )
+        if lw_f1 is None and isinstance(result.get('y_fit'), dict):
+            yf = result['y_fit']
+            if yf.get('sigma') is not None and yf.get('gamma') is not None:
+                lw_f1 = float(yf['sigma']) + float(yf['gamma'])
         if lw_f1 is not None and self.config is not None:
             min_lw = getattr(self.config, 'min_linewidth_f1', 0.01)
             max_lw = getattr(self.config, 'max_linewidth_f1', 1.0)

@@ -861,14 +861,14 @@ class VoigtIntegrator(BaseIntegrator):
                 # Zero out peak outside display ellipse
                 peak_surface = np.where(ellipse_mask, peak_surface, 0.0)
 
-            # The EXTREMUM, signed: np.max of a negative peak's surface is the least
-            # negative point of its tail - measured 1000x too small on a -48 sigma peak.
-            peak_max = float(peak_surface.flat[np.argmax(np.abs(peak_surface))])
-
-            # The height is the reconstructed maximum: the calculate_peak_height
-            # formula does not match the actual peak height
-            fitted_peaks[i]['height'] = peak_max
-            fitted_peaks[i]['amplitude'] = peak_max  # Amplitude = height in NMR convention
+            # Keep the exact analytical apex height when fit_overlap_group_2d already
+            # computed it (so height / noise stays synchronized with detection_sigma);
+            # only fill from the discrete grid extremum when absent.
+            existing_height = fitted_peaks[i].get('height')
+            if existing_height is None or not np.isfinite(existing_height):
+                peak_max = float(peak_surface.flat[np.argmax(np.abs(peak_surface))])
+                fitted_peaks[i]['height'] = peak_max
+                fitted_peaks[i]['amplitude'] = peak_max
 
             individual_surfaces.append(peak_surface.copy())
 
@@ -1293,7 +1293,8 @@ class VoigtIntegrator(BaseIntegrator):
         return result
 
     def fit_peak_voigt_2d(self, peak_x_ppm, peak_y_ppm, assignment="Unknown",
-                          all_peaks_context=None):
+                          all_peaks_context=None, reference_positions=None,
+                          reference_linewidths=None):
         """
         2D simultaneous multi-peak Voigt fitting for all peaks
 
@@ -1347,7 +1348,9 @@ class VoigtIntegrator(BaseIntegrator):
             result_2d = self.fit_overlap_group_2d(overlap_group, assignment,
                                                    peak_assignments=peak_assignments,
                                                    fix_positions=fix_positions,
-                                                   fix_linewidths=fix_linewidths)
+                                                   fix_linewidths=fix_linewidths,
+                                                   reference_positions=reference_positions,
+                                                   reference_linewidths=reference_linewidths)
 
             if result_2d and result_2d['success']:
                 target_peak = result_2d['peaks'][nearest_fit(result_2d['peaks'], peak_x_ppm, peak_y_ppm)]
@@ -2165,7 +2168,9 @@ class EnhancedVoigtIntegrator(VoigtIntegrator):
         self.sn_absolute_threshold = None
         self.sn_contour_min_value = None
 
-    def enhanced_peak_fitting(self, peak_x_ppm, peak_y_ppm, assignment="Unknown", all_peaks_context=None):
+    def enhanced_peak_fitting(self, peak_x_ppm, peak_y_ppm, assignment="Unknown",
+                              all_peaks_context=None, reference_positions=None,
+                              reference_linewidths=None):
         """
         Fit one peak in 2D among the peaks of the spectrum
 
@@ -2180,12 +2185,18 @@ class EnhancedVoigtIntegrator(VoigtIntegrator):
         all_peaks_context : list of dict, optional
             List of all peaks in the spectrum for overlap detection and 2D routing
             Format: [{'assignment': str, 'x_ppm': float, 'y_ppm': float, 'pos_x': float, 'pos_y': float}, ...]
+        reference_positions : dict, optional
+            Per-assignment reference coordinates for cascade max-drift bounds
+        reference_linewidths : dict, optional
+            Per-assignment reference linewidths for initial seeding
         """
 
         # 2D fit with 2D routing
         result = self.fit_peak_voigt_2d(
             peak_x_ppm, peak_y_ppm, assignment,
-            all_peaks_context=all_peaks_context  # Enable automatic 2D routing for overlapping peaks
+            all_peaks_context=all_peaks_context,
+            reference_positions=reference_positions,
+            reference_linewidths=reference_linewidths,
         )
 
         if result and result.get('success', True):

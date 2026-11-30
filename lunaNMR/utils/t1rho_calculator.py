@@ -148,14 +148,14 @@ def calculate_T2_from_T1rho(
             residue_num = residue.split('.')[0] if '.' in residue else residue
             peak_row = peak_list[peak_list['residue'].str.startswith(residue_num + '.')]
 
-        if len(peak_row) == 0:
+        is_unmatched = len(peak_row) == 0
+        if is_unmatched:
             # No shift for this residue, so the offset from the carrier is unknown.
             # Falling back to the carrier makes the offset zero, which collapses theta
             # to the nominal angle and quietly turns the per-residue correction into no
             # correction at all. Still done -- dropping the residue loses more -- but
             # counted, so the caller can see how much of the table is uncorrected.
             residue_ppm = carrier_ppm
-            unmatched.append(str(residue))
         else:
             residue_ppm = peak_row[chemical_shift_column].iloc[0]
 
@@ -194,6 +194,8 @@ def calculate_T2_from_T1rho(
         # T2 error: dT2/dR2 = -1000/R2^2
         T2_err = 1000.0 * R2_err / (R2 ** 2)
 
+        if is_unmatched:
+            unmatched.append(str(residue))
         results.append({
             'residue': residue,
             'R1': R1,

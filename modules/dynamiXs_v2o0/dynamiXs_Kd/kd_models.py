@@ -48,10 +48,16 @@ def fraction_bound(L, P, Kd):
         Dissociation constant (same units as L and P).
     """
     L = np.asarray(L, dtype=float)
-    s = P + L + Kd
-    disc = np.maximum(s * s - 4.0 * P * L, 0.0)
-    fb = (s - np.sqrt(disc)) / (2.0 * P)
-    return fb if fb.ndim else float(fb)
+    P_arr = np.asarray(P, dtype=float)
+    Kd_arr = np.asarray(Kd, dtype=float)
+    s = P_arr + L + Kd_arr
+    # Rationalized (Citardauq) form with manifestly non-negative discriminant:
+    # avoids catastrophic cancellation in s - sqrt(s^2 - 4*P*L) when Kd >> P, L
+    # and reduces smoothly to L / (L + Kd) as P -> 0+.
+    disc = (P_arr - L + Kd_arr) ** 2 + 4.0 * Kd_arr * L
+    denom = s + np.sqrt(np.maximum(disc, 0.0))
+    fb = np.where(denom > 0.0, (2.0 * L) / denom, 0.0)
+    return fb if np.ndim(L) else float(fb)
 
 
 def csp_model(L, dd_max, Kd, P):

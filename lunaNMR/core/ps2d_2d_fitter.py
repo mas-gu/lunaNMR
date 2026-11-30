@@ -1066,8 +1066,15 @@ class Ps2dMultiPeakFitter2D:
 
                         new_lower_f1 = max(current_lower_f1, absolute_lower_f1)
                         new_upper_f1 = min(current_upper_f1, absolute_upper_f1)
+                        if new_lower_f1 > new_upper_f1:
+                            # Seed drifted past max_drift: fall back to the drift box so
+                            # bounds stay valid (span > 0) and pinning stays detectable.
+                            new_lower_f1, new_upper_f1 = absolute_lower_f1, absolute_upper_f1
+
                         new_lower_f2 = max(current_lower_f2, absolute_lower_f2)
                         new_upper_f2 = min(current_upper_f2, absolute_upper_f2)
+                        if new_lower_f2 > new_upper_f2:
+                            new_lower_f2, new_upper_f2 = absolute_lower_f2, absolute_upper_f2
 
                         bounds[0][f1_idx] = new_lower_f1
                         bounds[1][f1_idx] = new_upper_f1

@@ -164,6 +164,16 @@ def load_titration_tidy(csv_path):
     # blanked everywhere, exactly like a failed fit. A POSITION pinned on its margin is
     # not a measured shift, so only the ppm columns go; the intensity does not depend
     # on it (lunaNMR.utils.quality_categories.usable_points has the measurement).
+    def _as_bool_cell(value):
+        if pd.isna(value):
+            return False
+        if isinstance(value, (bool, np.bool_)):
+            return bool(value)
+        if isinstance(value, (int, float, np.number)):
+            return float(value) != 0.0
+        s = str(value).strip().lower()
+        return s in ('true', '1', '1.0', 'yes', 't')
+
     def _flag(column):
         # fillna(False), not truthiness: a CSV written before the flags has no such
         # column at all and a ROW from before them carries NaN. Absent is not the same
@@ -171,7 +181,7 @@ def load_titration_tidy(csv_path):
         # worse than the risk. Re-run the series to get the filter.
         if column not in df.columns:
             return pd.Series(False, index=df.index)
-        return df[column].fillna(False).astype(bool)
+        return df[column].map(_as_bool_cell).astype(bool)
 
     df.loc[failed | _flag('intensity_pinned'), [c for c in cols if c in df.columns]] = np.nan
     df.loc[_flag('position_pinned'), [c for c in positional if c in df.columns]] = np.nan
@@ -240,19 +250,33 @@ def load_titration_tracking(csv_path):
                   if str(row.get(f'{lbl}_Quality', '')).strip().lower() == 'failed'}
         rec = {'points': list(points), 'n_failed_points': len(failed)}
         # As load_titration_tidy: a point on its intensity floor is blanked in every
-        # column, a position on its margin only in the position columns. The flags are
-        # written as '1.0'/'0.0'; a file from before they existed has no such columns.
-        def _pinned(lbl, flag):
-            col = f'{lbl}_{flag}_Pinned'
-            return col in df.columns and pd.notna(row[col]) and float(row[col]) != 0.0
+        # column, a position on its margin or below detection only in the position columns.
+        def _flag_true(col):
+            if col not in df.columns or pd.isna(row[col]):
+                return False
+            v = row[col]
+            if isinstance(v, (bool, np.bool_)):
+                return bool(v)
+            if isinstance(v, (int, float, np.number)):
+                return float(v) != 0.0
+            return str(v).strip().lower() in ('true', '1', '1.0', 'yes', 't')
+
+        def _undetected(lbl):
+            col = f'{lbl}_Detected'
+            if col not in df.columns or pd.isna(row[col]):
+                return False  # absent/unknown is kept for backward compatibility
+            return not _flag_true(col)
 
         for suffix, key in col_map:
             vals = []
             for lbl in labels:
                 col = f'{lbl}_{suffix}'
-                is_pinned = (lbl in failed or _pinned(lbl, 'Intensity')
-                             or (suffix.startswith('Position') and _pinned(lbl, 'Position')))
-                usable = col in df.columns and pd.notna(row[col]) and not is_pinned
+                is_pos = suffix.startswith('Position')
+                blocked = (lbl in failed
+                           or _flag_true(f'{lbl}_Intensity_Pinned')
+                           or (is_pos and (_flag_true(f'{lbl}_Position_Pinned')
+                                           or _undetected(lbl))))
+                usable = col in df.columns and pd.notna(row[col]) and not blocked
                 vals.append(float(row[col]) if usable else np.nan)
             rec[key] = _join_repeats(label_points, vals)[1]
         residues[a] = rec

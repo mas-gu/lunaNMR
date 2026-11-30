@@ -94,11 +94,21 @@ def usable_points(frame, observable):
     keep = frame.index == frame.index                 # all True, right length
     positional = str(observable).lower() in POSITION_OBSERVABLES
     columns = ('position_pinned', 'intensity_pinned') if positional else ('intensity_pinned',)
+    def _is_true(value):
+        if value is None or (isinstance(value, float) and value != value):
+            return False
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, (int, float)):
+            return value != 0
+        s = str(value).strip().lower()
+        return s in ('true', '1', '1.0', 'yes', 't')
+
     for column in columns:
         if column in frame:
             # NaN and None are unknown, and unknown is kept: only a recorded flag
             # drops the row.
-            keep &= ~(frame[column].fillna(False).astype(bool))
+            keep &= ~frame[column].map(_is_true).astype(bool)
 
     if positional and 'detection_sigma' in frame:
         detected = frame['detection_sigma'] >= DETECTION_SIGMA_FLOOR

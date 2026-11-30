@@ -530,6 +530,11 @@ class BatchProcessor:
                     if not self.config['skip_on_error']:
                         raise
 
+                if not result['success'] and not self.config['skip_on_error']:
+                    raise RuntimeError(
+                        f"Processing failed for {result['filename']}: {result['error']}"
+                    )
+
             self.stats['processing_end_time'] = datetime.now()
             self._generate_summary_report()
 

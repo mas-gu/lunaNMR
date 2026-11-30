@@ -372,3 +372,202 @@ class TestMCPSandboxAndErrors:
         mgr = JobManager(2, DataRoot(root_dir))
         with pytest.raises(PathRefused):
             mgr.status(out)
+
+
+# --------------------------------------------------------------------------- Package E: Kd math, DOF & tracking
+
+class TestKdPackageE:
+    def test_fraction_bound_no_cancellation_at_large_kd_or_zero_p0(self):
+        from kd_models import fraction_bound
+
+        # Huge Kd where s^2 - 4*P*L suffers catastrophic cancellation in naive formula
+        fb = fraction_bound(100.0, 50.0, 1e12)
+        expected = 100.0 / (1e12 + 150.0)
+        assert fb == pytest.approx(expected, rel=1e-9)
+
+        # Smooth hyperbolic limit as P0 -> 0
+        assert fraction_bound(50.0, 0.0, 50.0) == pytest.approx(0.5, rel=1e-12)
+        arr = fraction_bound(np.array([0.0, 50.0, 150.0]), 0.0, 50.0)
+        np.testing.assert_allclose(arr, [0.0, 0.5, 0.75], rtol=1e-12)
+
+    def test_zero_dof_fits_are_rejected(self):
+        from kd_fit import fit_residue_csp, fit_residue_intensity
+
+        # Intensity has 3 free params -> 3 points is 0-DOF and must fail
+        r_int = fit_residue_intensity([0.0, 25.0, 100.0], [100.0, 60.0, 20.0], n_bootstrap=20)
+        assert r_int["success"] is False
+
+        # CSP has 2 free params and L=0 is algebraically 0=0 -> [0, 25, 100] has only 2 non-zero points
+        r_csp = fit_residue_csp([0.0, 25.0, 100.0], [0.0, 0.04, 0.09], P0=50.0)
+        assert r_csp["success"] is False
+
+        # With 4 points (3 non-zero), both fit cleanly
+        r_int4 = fit_residue_intensity([0.0, 25.0, 50.0, 100.0], [100.0, 65.0, 44.0, 22.0])
+        assert r_int4["success"] is True
+        r_csp4 = fit_residue_csp([0.0, 25.0, 50.0, 100.0], [0.0, 0.03, 0.055, 0.085], P0=50.0)
+        assert r_csp4["success"] is True
+
+    def test_load_titration_tracking_filters_undetected_positions_and_parses_false_strings(self, tmp_path):
+        from kd_input import load_titration_tracking, load_titration_tidy
+
+        tracking = tmp_path / "comprehensive_peak_tracking.csv"
+        tracking.write_text(
+            "Assignment,"
+            "0_Position_X,0_Position_Y,0_Height,0_Volume,0_Quality,0_Detected,0_Position_Pinned,0_Intensity_Pinned,"
+            "1_Position_X,1_Position_Y,1_Height,1_Volume,1_Quality,1_Detected,1_Position_Pinned,1_Intensity_Pinned\n"
+            "A1,8.0,120.0,1000.0,5000.0,Excellent,True,False,False,"
+            "8.1,120.5,20.0,100.0,Poor,False,False,False\n"
+        )
+        pts, res = load_titration_tracking(tracking)
+        assert pts == [0.0, 1.0]
+        # Point 0 kept (False string not misread as True!)
+        assert res["A1"]["ppm_x"][0] == pytest.approx(8.0)
+        assert res["A1"]["height"][0] == pytest.approx(1000.0)
+        # Point 1 undetected -> position blanked, decayed height kept
+        assert np.isnan(res["A1"]["ppm_x"][1])
+        assert np.isnan(res["A1"]["ppm_y"][1])
+        assert res["A1"]["height"][1] == pytest.approx(20.0)
+
+        # Same False-string safety in tidy CSV
+        tidy = tmp_path / "series_analysis_tidy.csv"
+        tidy.write_text(
+            "spectrum_name,assignment,ppm_x,ppm_y,height,volume,quality,detection_sigma,position_pinned,intensity_pinned\n"
+            "0,A1,8.0,120.0,1000.0,5000.0,Excellent,50.0,False,False\n"
+            "1,A1,8.1,120.5,20.0,100.0,Poor,1.5,False,False\n"
+        )
+        _, tres = load_titration_tidy(tidy)
+        assert tres["A1"]["ppm_x"][0] == pytest.approx(8.0)
+        assert np.isnan(tres["A1"]["ppm_x"][1])
+        assert tres["A1"]["height"][1] == pytest.approx(20.0)
+
+    def test_results_txt_includes_quality_warnings_and_export_includes_reliable(self, tmp_path):
+        from kd_fit import _write_results_txt
+        from kd_export import export_global_fit
+
+        txt = tmp_path / "out_kd_results.txt"
+        _write_results_txt(
+            txt, fits=[], global_fit={}, observables=["csp"],
+            quality_warnings=["THIS FIT MAKES NO SENSE: test warning"],
+        )
+        assert "# WARNING: THIS FIT MAKES NO SENSE" in txt.read_text()
+
+        paths = export_global_fit(
+            str(tmp_path / "csp_global"),
+            fits=[{"residue": "A1", "csp": {"success": True, "L": [0.0, 50.0], "obs": [0.0, 0.05]}}],
+            global_fit={"csp": {"success": True, "Kd": 50.0, "Kd_err": 5.0, "reliable": True,
+                                "residues": ["A1"], "dd_max": {"A1": 0.1}}},
+            obs="csp",
+            P0=50.0,
+        )
+        payload = json.loads(Path(paths[1]).read_text())
+        assert payload["reliable"] is True
+
+
+# --------------------------------------------------------------------------- Package F: DynamiXs hetNOE & T1rho
+
+class TestDynamiXsPackageF:
+    def test_hetnoe_error_at_zero_saturated_intensity_is_nonzero(self):
+        from dynamiXs_integrated.data_converters import calculate_hetnoe_from_intensities
+
+        res = calculate_hetnoe_from_intensities(
+            saturated_data={"A1": 0.0, "A2": 80.0},
+            unsaturated_data={"A1": 100.0, "A2": 100.0},
+            saturated_errors={"A1": 5.0, "A2": 4.0},
+            unsaturated_errors={"A1": 5.0, "A2": 5.0},
+        )
+        assert res["A1"]["value"] == pytest.approx(0.0)
+        assert res["A1"]["error"] == pytest.approx(0.05)  # 5 / 100, NOT 0.0!
+
+        # Fallback without error dicts also stays non-zero at noe == 0
+        res_noerr = calculate_hetnoe_from_intensities(
+            saturated_data={"A1": 0.0},
+            unsaturated_data={"A1": 100.0},
+        )
+        assert res_noerr["A1"]["error"] == pytest.approx(0.02)
+
+    def test_t1rho_unmatched_guard_ignores_skipped_unphysical_rows(self):
+        import pandas as pd
+        from lunaNMR.utils.t1rho_calculator import calculate_T2_from_T1rho
+
+        # A1 is matched (valid R2), A2 is unmatched (valid R2), A3 is unmatched (unphysical R2 <= 0)
+        t1_df = pd.DataFrame({"residue": ["A1", "A2", "A3"], "R1": [1.5, 1.5, 10.0], "R1_err": [0.1, 0.1, 0.1]})
+        t1rho_df = pd.DataFrame({"residue": ["A1", "A2", "A3"], "R1rho": [5.0, 5.0, 2.0], "R1rho_err": [0.2, 0.2, 0.2]})
+        peaks = pd.DataFrame({"residue": ["A1"], "N_ppm": [120.0]})
+
+        table = calculate_T2_from_T1rho(
+            t1_df, t1rho_df,
+            theta_deg=35.0, omega1_hz=2000.0, carrier_ppm=118.0, spec_freq_mhz=600.0,
+            peak_list=peaks,
+        )
+        # Previously raised false-positive ValueError because len(unmatched)==2 == len(results)==2
+        assert len(table) == 2
+        assert table.attrs["n_shift_unmatched"] == 1
+        assert table.attrs["shift_unmatched"] == ["A2"]
+
+
+# --------------------------------------------------------------------------- Package G & H: Core, Batch, Undo
+
+class TestCoreBatchUndoPackagesGH:
+    def test_adaptive_optimizer_reads_standard_result_keys(self):
+        from lunaNMR.core.adaptive_optimizer import _compute_composite_score_helper
+        from lunaNMR.core.ps2d_config import PS2DConfig
+
+        region = np.zeros((10, 10))
+        fitted = np.zeros((10, 10))
+        fitted[5, 5] = 1.0  # non-zero residual std
+        result = {
+            "avg_r_squared": 0.95,
+            "center_x": 8.001,
+            "center_y": 120.002,
+            "y_fit": {"sigma": 0.15, "gamma": 0.10},
+            "region_2d": {"intensity": region},
+            "fitted_2d_surface": fitted,
+        }
+        weights = {"r2": 0.2, "snr": 0.6, "position": 0.1, "linewidth": 0.1}
+        score_shifted = _compute_composite_score_helper(
+            result, initial_pos=(8.0, 120.0), noise_level=0.3,
+            config=PS2DConfig("15N"), weights=weights,
+        )
+        # If keys were ignored (old bug), changing center_x wouldn't change score at all
+        result_far = {**result, "center_x": 8.05}
+        score_far = _compute_composite_score_helper(
+            result_far, initial_pos=(8.0, 120.0), noise_level=0.3,
+            config=PS2DConfig("15N"), weights=weights,
+        )
+        assert score_shifted > score_far
+
+    def test_batch_strict_stops_on_first_failed_spectrum(self, tmp_path):
+        from lunaNMR.batch_processing.batch_processor import BatchProcessor
+
+        # Two bogus .ft files: with skip_on_error=False (--strict), must stop on first failure
+        (tmp_path / "a.ft").write_bytes(b"not a spectrum")
+        (tmp_path / "b.ft").write_bytes(b"not a spectrum")
+
+        proc = BatchProcessor(config={"processing": {"skip_on_error": False}},
+                              output_dir=str(tmp_path / "out"))
+        with pytest.raises(RuntimeError):
+            proc.process_folder(str(tmp_path))
+        assert proc.stats["failed_files"] == 1
+
+    def test_delete_peak_undo_restores_original_index(self):
+        import types
+        import pandas as pd
+        from PySide6.QtWidgets import QApplication
+        from lunaNMR.utils.undo_manager import DeletePeakCommand
+
+        QApplication.instance() or QApplication(sys.argv)
+        df = pd.DataFrame([
+            {"Assignment": "A1", "Position_X": 8.0, "Position_Y": 120.0, "peak_id": 1},
+            {"Assignment": "A2", "Position_X": 8.1, "Position_Y": 121.0, "peak_id": 2},
+            {"Assignment": "A3", "Position_X": 8.2, "Position_Y": 122.0, "peak_id": 3},
+        ])
+        mw = types.SimpleNamespace(
+            integrator=types.SimpleNamespace(peak_list=df, fitted_peaks=[]),
+            update_spectrum_plot=lambda preserve_zoom=True: None,
+        )
+        cmd = DeletePeakCommand(mw, peak_id=2, peak_type="reference")
+        cmd.redo()
+        assert list(mw.integrator.peak_list["peak_id"]) == [1, 3]
+        cmd.undo()
+        assert list(mw.integrator.peak_list["peak_id"]) == [1, 2, 3]
+
