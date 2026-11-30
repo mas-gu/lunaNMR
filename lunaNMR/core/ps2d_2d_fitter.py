@@ -314,6 +314,12 @@ def cap_linewidth_totals(params, n_peaks, caps_f1, caps_f2):
             scale = cap / total
             params[lorentzian] *= scale
             params[gaussian] *= scale
+            if params[lorentzian] + params[gaussian] > cap:
+                # Guard against 1-ULP IEEE-754 rounding overshoot above `cap`
+                if params[lorentzian] >= params[gaussian]:
+                    params[lorentzian] = max(cap - params[gaussian], 0.0)
+                else:
+                    params[gaussian] = max(cap - params[lorentzian], 0.0)
             capped = True
     return params, capped
 

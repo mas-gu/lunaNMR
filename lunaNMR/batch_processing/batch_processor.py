@@ -490,6 +490,7 @@ class BatchProcessor:
             self.stats['total_files'] = len(spectrum_files)
 
             for i, spectrum_file in enumerate(spectrum_files):
+                result = None
                 try:
                     # Progress reporting
                     if i % self.config['logging']['progress_interval'] == 0:
@@ -530,7 +531,7 @@ class BatchProcessor:
                     if not self.config['skip_on_error']:
                         raise
 
-                if not result['success'] and not self.config['skip_on_error']:
+                if result is not None and not result['success'] and not self.config['skip_on_error']:
                     raise RuntimeError(
                         f"Processing failed for {result['filename']}: {result['error']}"
                     )

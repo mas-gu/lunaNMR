@@ -20,9 +20,10 @@ from lunaNMR.processors.multi_spectrum_processor import MultiSpectrumProcessor
 
 def _peak(assignment, height, position_pinned=False, intensity_pinned=False):
     return {'Assignment': assignment, 'Height': height, 'Volume': 2 * height,
-            'detected_intensity': height, 'SNR': 10.0, 'Quality': 'Good',
-            'Position_X': 8.0, 'Position_Y': 120.0, 'R_Squared': 0.98,
-            'position_pinned': position_pinned, 'intensity_pinned': intensity_pinned}
+            'detected_intensity': height, 'SNR': 10.0, 'detection_sigma': 10.0,
+            'Quality': 'Good', 'Position_X': 8.0, 'Position_Y': 120.0,
+            'R_Squared': 0.98, 'position_pinned': position_pinned,
+            'intensity_pinned': intensity_pinned}
 
 
 def _write_matrices(tmp_path):

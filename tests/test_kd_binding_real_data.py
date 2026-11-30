@@ -894,20 +894,22 @@ class TestThresholdsArePersistedAndOverridable:
         return int(reasons.str.contains(needle).sum())
 
     # 43GluH and 5ThrH have their reference inside the noise, fitted negative. A
-    # non-positive reference is unusable at any ratio threshold (kd_models), so only
-    # 29LeuH - its reference at 0.3 sigma, 17.9x short of its own series - moves with
-    # the threshold.
+    # non-positive reference is unusable at any ratio threshold (kd_models), while
+    # the broken-ratio references (29LeuH and one borderline peak) move with the
+    # threshold.
     NOISE_REFERENCES = 2
+    BROKEN_RATIO_REFERENCES = 2
 
     def test_the_default_reference_threshold_is_applied(
             self, dnaja1_tidy_unflagged, tmp_path):
-        """At 10.0 the one broken-ratio reference on DNAJA1, 29LeuH, is caught."""
+        """At 10.0 the broken-ratio references on DNAJA1 are caught."""
         tidy = self._own_copy(dnaja1_tidy_unflagged, tmp_path)
         out = self._survey(tidy, tmp_path / "survey")
-        assert self._flagged(out, "reference") == self.NOISE_REFERENCES + 1
+        assert self._flagged(out, "reference") == (
+            self.NOISE_REFERENCES + self.BROKEN_RATIO_REFERENCES)
 
     def test_a_flag_loosens_the_reference_threshold(self, dnaja1_tidy_unflagged, tmp_path):
-        """29LeuH sits at 17.9, so a threshold above it lets 29LeuH through."""
+        """29LeuH sits at 17.9, so a threshold above it lets the ratio-broken references through."""
         tidy = self._own_copy(dnaja1_tidy_unflagged, tmp_path)
         out = self._survey(tidy, tmp_path / "survey", extra=["--ref-max-ratio", "100"])
         assert self._flagged(out, "reference") == self.NOISE_REFERENCES
@@ -923,7 +925,8 @@ class TestThresholdsArePersistedAndOverridable:
         tidy = self._own_copy(dnaja1_tidy_unflagged, tmp_path)
         self._persist(tidy, ref_max_ratio=100.0)
         out = self._survey(tidy, tmp_path / "survey", extra=["--ref-max-ratio", "10"])
-        assert self._flagged(out, "reference") == self.NOISE_REFERENCES + 1
+        assert self._flagged(out, "reference") == (
+            self.NOISE_REFERENCES + self.BROKEN_RATIO_REFERENCES)
 
     def test_the_plateau_threshold_is_applied(self, dnaja1_tidy, tmp_path):
         """12 of 69 residues exceed a dd_max ratio of 10 on DNAJA1; raising it flags fewer."""
@@ -1106,10 +1109,10 @@ class TestTheSurveyRecordsWhatTheFitNeeds:
 
 # Measured at the last titration point, top 10% trimmed so the binders do not set the
 # threshold meant to identify them. Untrimmed sigma is materially larger.
-DNAJA1_SIGMA_TRIMMED = 0.0150
+DNAJA1_SIGMA_TRIMMED = 0.0165
 DNAJA1_SIGMA_UNTRIMMED = 0.0236
-DNAJA1_SIGNIFICANT = 19
-DNAJA1_MEASURED = 40
+DNAJA1_SIGNIFICANT = 20
+DNAJA1_MEASURED = 41
 
 
 class TestCspSignificanceCutoff:

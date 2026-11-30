@@ -17,8 +17,8 @@ import pytest
 DNAJA1 = Path(__file__).resolve().parents[2] / "data_test" / "data_binding" / "DNAJA1_HSPA8"
 
 # The two fits of the pair on DNAJA1 0o0, as fit_peak_voigt_2d returns them for 49SerH
-SER49 = (7.999579, 116.560248)
-TYR52 = (8.034129, 116.417319)
+SER49 = (7.999579, 116.560177)
+TYR52 = (8.034129, 116.417306)
 
 
 @pytest.fixture

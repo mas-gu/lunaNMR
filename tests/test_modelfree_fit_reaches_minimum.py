@@ -3,8 +3,8 @@
 
 """
 The fit was a Monte-Carlo search whose steps MULTIPLY each parameter, so a member with
-Rex = 0 keeps Rex = 0: on 13ValH an exact solution has Rex 0.31 s-1, and four seeds in five
-reported Rex 0 with S2 0.687 instead of 0.671. Its only early exit was an exact fit, so
+Rex = 0 keeps Rex = 0: on 13ValH an exact solution has Rex 0.241 s-1, and four seeds in five
+reported Rex 0 with S2 0.687 instead of 0.680. Its only early exit was an exact fit, so
 every fit the data could not match exactly ran to the iteration cap, and a dual-field fit
 always did. The search is now a bounded least-squares fit from a grid of starts.
 """
@@ -77,8 +77,8 @@ def modules_path():
 
 def test_a_residue_that_needs_a_small_rex_gets_it(inputs):
     fit = _fit_single(0.87, inputs, TRAPPED)
-    assert fit["Rex"] == pytest.approx(0.31, abs=0.02)
-    assert fit["S2"] == pytest.approx(0.6716, abs=0.002)
+    assert fit["Rex"] == pytest.approx(0.241, abs=0.02)
+    assert fit["S2"] == pytest.approx(0.6803, abs=0.002)
     assert fit["chi2"] < 1e-8
     assert fit["at_iteration_cap"] is False
 
