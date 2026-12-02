@@ -85,6 +85,29 @@ def test_the_kd_page_lists_titrations_only(window):
         d.deleteLater()
 
 
+def test_the_kd_page_names_the_series_it_does_not_list(window):
+    """A series run outside Titration mode is absent from the list; the page says so."""
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication(sys.argv)
+    from lunaNMR.gui.dialogs.kd_titration_dialog import KdTitrationDialog
+    d = KdTitrationDialog(parent=None, main_window=window)
+    try:
+        d.kd_page._populate_series_list()
+        label = d.kd_page.unlisted_series_label
+        assert not label.isHidden()
+        assert label.text() == "1 series not listed (not run in Titration mode): hetNOE600"
+    finally:
+        d.deleteLater()
+
+
+@pytest.mark.parametrize("page_name", ["t1t2_page", "integrated_page", "methyl_t2_page",
+                                       "hetnoe_page"])
+def test_a_page_listing_every_series_names_none_as_unlisted(dialog, page_name):
+    page = getattr(dialog, page_name)
+    page._populate_series_list()
+    assert page.unlisted_series_label.isHidden()
+
+
 def test_a_series_in_the_project_resolves_to_its_bundled_csv(dialog, window, tmp_path):
     """A series opened from the project reads the bundle's own copy first: its run
     folder may have moved."""
