@@ -1,20 +1,19 @@
-# ABOUTME: The Kd loader must tell a decayed peak from a fit that stopped on a bound.
-# ABOUTME: Zero is a measurement for I/I0 and never one for CSP; a bound is neither.
+# ABOUTME: What the Kd loaders keep of a point whose fit decayed, failed or stopped on a bound.
+# ABOUTME: Every fitted intensity is kept for I/I0; only a detected, unpinned position is a CSP.
 
 """
-Two states look identical in a series and need opposite handling.
+An intensity series and a shift series need different things from the same point.
 
 A residue whose peak has DECAYED reports a near-zero intensity, and that zero IS the
 measurement - blanking it from an I/I0 series invents a plateau that is not there. It
 has no position, though, so it cannot contribute a chemical-shift perturbation.
 
-A residue whose FIT FAILED - pinned on a position or an intensity bound - reports a
-number taken from the bound. The intensity floor is cluster-relative (0.1% of the
-brightest member's seed), so that number is a product of its NEIGHBOURS' seeds. It is
-not a measurement of anything.
+The fits of such a peak are the ones labelled Failed (fitted free, it settles on a noise
+maximum with an R-squared near zero) or stopped on an intensity bound (its box is sized
+from its neighbours' seeds). Their intensity is still a fitted signal close to zero, and
+a poor point can be excluded by hand in the viewer; their position is not a shift.
 
-Neither is visible in `success` or R-squared: R-squared is per CLUSTER, so a member
-with nothing at its position rides the one its healthy neighbours earn.
+A fit that reported no sigma measured nothing: its values are placeholders.
 """
 
 import sys
@@ -57,12 +56,14 @@ def test_a_decayed_peak_keeps_its_intensity_and_loses_its_position(tmp_path):
         'a peak that is gone has no position')
 
 
-def test_a_failed_fit_below_the_noise_keeps_its_intensity_and_loses_its_position(tmp_path):
-    """A decayed peak fitted free settles on a noise maximum with an R-squared near zero
-    and is labelled Failed. Its height below 3 sigma still says the peak is gone."""
+@pytest.mark.parametrize('sigma', [0.3, 2.2, 3.7, 4.6])
+def test_a_failed_fit_keeps_its_intensity_and_loses_its_position(tmp_path, sigma):
+    """A decayed peak fitted free settles on a noise maximum, at 3 sigma or a little
+    more, with an R-squared near zero, and is labelled Failed. Its height still says the
+    peak is gone."""
     path = _csv(tmp_path, [_row(0.0, 'A1'),
                            _row(1.0, 'A1', height=5.0e7, volume=9.0e7, quality='Failed',
-                                r_squared=0.08, detection_sigma=2.2)])
+                                r_squared=0.08, detection_sigma=sigma)])
     _, residues = load_titration_tidy(path)
     a1 = residues['A1']
     assert a1['height'][1] == pytest.approx(5.0e7)
@@ -71,39 +72,51 @@ def test_a_failed_fit_below_the_noise_keeps_its_intensity_and_loses_its_position
     assert a1['n_failed_points'] == 0, 'no point was lost to the failed fit'
 
 
-@pytest.mark.parametrize('sigma', [3.0, 12.0, float('nan')])
-def test_a_failed_fit_not_measured_below_the_noise_is_blanked_everywhere(tmp_path, sigma):
-    """At 3 sigma or more the fit failed on a peak that is there, and a fit that reported
-    no sigma measured nothing: its height is a placeholder."""
+def test_a_failed_fit_that_reported_no_sigma_is_blanked_everywhere(tmp_path):
+    """It measured nothing: its height is a placeholder."""
     path = _csv(tmp_path, [_row(0.0, 'A1'),
-                           _row(1.0, 'A1', height=5.0e8, volume=9.0e8, quality='Failed',
-                                r_squared=0.08, detection_sigma=sigma)])
+                           _row(1.0, 'A1', height=5.0e8, volume=0.0, quality='Failed',
+                                r_squared=0.0, detection_sigma=float('nan'),
+                                position_pinned=float('nan'),
+                                intensity_pinned=float('nan'))])
     _, residues = load_titration_tidy(path)
     a1 = residues['A1']
     for key in ('height', 'volume', 'ppm_x', 'ppm_y'):
-        assert pd.isna(a1[key][1]), f'{key} survived a failed fit'
+        assert pd.isna(a1[key][1]), f'{key} survived a fit that measured nothing'
     assert a1['n_failed_points'] == 1
 
 
-def test_a_failed_fit_below_the_noise_on_its_intensity_floor_is_blanked(tmp_path):
-    """The floor still wins: the number came from the bound, whatever its size."""
+@pytest.mark.parametrize('quality,sigma', [('Poor', 0.4), ('Failed', 2.6), ('Good', 6.0)])
+def test_an_intensity_pinned_point_keeps_its_intensity_and_loses_its_position(
+        tmp_path, quality, sigma):
+    """The fit stopped on an end of its intensity box. The value is still the fitted
+    signal at that position; the position of such a fit is not a measured shift."""
     path = _csv(tmp_path, [_row(0.0, 'A1'),
-                           _row(1.0, 'A1', height=4.0e6, volume=8.0e6, quality='Failed',
-                                detection_sigma=0.4, intensity_pinned=True)])
-    _, residues = load_titration_tidy(path)
-    for key in ('height', 'volume', 'ppm_x', 'ppm_y'):
-        assert pd.isna(residues['A1'][key][1]), f'{key} survived a bound-pinned point'
-
-
-def test_a_bound_pinned_point_is_blanked_everywhere(tmp_path):
-    """Its intensity came from a cluster-relative floor - its neighbours' seeds."""
-    path = _csv(tmp_path, [_row(0.0, 'A1'),
-                           _row(1.0, 'A1', height=4.0e6, volume=8.0e6,
-                                detection_sigma=0.4, intensity_pinned=True)])
+                           _row(1.0, 'A1', height=4.0e6, volume=8.0e6, quality=quality,
+                                detection_sigma=sigma, intensity_pinned=True)])
     _, residues = load_titration_tidy(path)
     a1 = residues['A1']
-    for key in ('height', 'volume', 'ppm_x', 'ppm_y'):
-        assert pd.isna(a1[key][1]), f'{key} survived a bound-pinned point'
+    assert a1['height'][1] == pytest.approx(4.0e6)
+    assert a1['volume'][1] == pytest.approx(8.0e6)
+    assert pd.isna(a1['ppm_x'][1]) and pd.isna(a1['ppm_y'][1])
+
+
+def test_the_tracking_table_keeps_an_intensity_pinned_point_too(tmp_path):
+    from kd_input import load_titration_tracking
+    path = tmp_path / 'comprehensive_peak_tracking.csv'
+    pd.DataFrame([{
+        'Assignment': 'A1',
+        '0_Position_X': 8.2, '0_Position_Y': 121.5, '0_Height': 1.0e9, '0_Volume': 2.0e9,
+        '0_Quality': 'Excellent', '0_Detected': True,
+        '0_Position_Pinned': False, '0_Intensity_Pinned': False,
+        '1_Position_X': 8.2, '1_Position_Y': 121.5, '1_Height': 4.0e6, '1_Volume': 8.0e6,
+        '1_Quality': 'Poor', '1_Detected': False,
+        '1_Position_Pinned': False, '1_Intensity_Pinned': True}]).to_csv(path, index=False)
+    _, residues = load_titration_tracking(path)
+    a1 = residues['A1']
+    assert a1['height'][1] == pytest.approx(4.0e6)
+    assert a1['volume'][1] == pytest.approx(8.0e6)
+    assert pd.isna(a1['ppm_x'][1]) and pd.isna(a1['ppm_y'][1])
 
 
 def test_a_position_pinned_point_keeps_its_intensity_and_loses_its_position(tmp_path):
