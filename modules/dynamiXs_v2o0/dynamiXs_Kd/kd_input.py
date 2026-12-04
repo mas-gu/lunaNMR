@@ -137,15 +137,17 @@ def load_titration_tidy(csv_path):
     residues : dict[str, dict]
         assignment -> {'points', 'ppm_x', 'ppm_y', 'height', 'volume'} lists,
         each aligned to `points` (missing entries are NaN), plus 'n_failed_points'
-        counting the points this residue lost to a failed fit.
+        counting the points this residue lost to a fit that measured nothing.
 
-    Points the series marked quality='Failed' are blanked to NaN so they drop out of
-    the fit. The series writes a sentinel height (0.1, or a negative amplitude) on a
-    failed fit; read as a measurement those become a confident intensity of zero and
-    an unphysical ratio. Blanking is POINT-WISE: a residue that failed at one point
-    keeps every other point. A Failed point the fit measured below the noise
-    (detection_sigma under DETECTION_SIGMA_FLOOR) keeps its intensity and loses only
-    its position.
+    Every fitted intensity is kept, whatever its quality label: a signal close to zero
+    is still the signal, and a poor point can be excluded by hand in the viewer. A
+    position is kept only where the fit measured one. Blanking is POINT-WISE: a residue
+    that loses one point keeps every other point.
+
+    A point marked quality='Failed' with no detection_sigma was not fitted. The series
+    writes placeholder values there (its detected intensity, 0.0 or 0.1); read as a
+    measurement those become a confident intensity and an unphysical ratio, so such a
+    point is blanked in every column.
     """
     # Residue names are text: an all-numeric column with a blank would read as float.
     df = pd.read_csv(csv_path, dtype={'assignment': str})
@@ -158,22 +160,12 @@ def load_titration_tidy(csv_path):
     positional = ['ppm_x', 'ppm_y']
     failed = (df['quality'].astype(str).str.strip().str.lower() == 'failed'
               if 'quality' in df.columns else pd.Series(False, index=df.index))
-    # A peak that has decayed below the noise is often labelled Failed: fitted free, it
-    # settles on a noise maximum with an R-squared near zero. Its height under 3 sigma
-    # is still the measurement - the peak is gone - so it is not a failure to blank.
-    # A fit that reported no sigma measured nothing and stays one.
-    undetected = (df['detection_sigma'].notna()
-                  & (df['detection_sigma'] < DETECTION_SIGMA_FLOOR)
-                  if 'detection_sigma' in df.columns else pd.Series(False, index=df.index))
-    failed &= ~undetected
+    sigma = (df['detection_sigma'] if 'detection_sigma' in df.columns
+             else pd.Series(np.nan, index=df.index))
+    # Only a fit that ran reports a sigma. A series written before the column existed
+    # has none, and its Failed points are read as not fitted.
+    not_fitted = failed & sigma.isna()
 
-    # A value taken from the INTENSITY floor is not a measurement of anything. The floor
-    # is cluster-relative - 0.1% of the brightest member's seed - so a weak member of a
-    # bright cluster pinned there reports a product of its NEIGHBOURS' seeds and its
-    # own seeded linewidths, carrying nothing from the data at its own position. It is
-    # blanked everywhere, exactly like a failed fit. A POSITION pinned on its margin is
-    # not a measured shift, so only the ppm columns go; the intensity does not depend
-    # on it (lunaNMR.utils.quality_categories.usable_points has the measurement).
     def _as_bool_cell(value):
         if pd.isna(value):
             return False
@@ -193,19 +185,23 @@ def load_titration_tidy(csv_path):
             return pd.Series(False, index=df.index)
         return df[column].map(_as_bool_cell).astype(bool)
 
-    df.loc[failed | _flag('intensity_pinned'), [c for c in cols if c in df.columns]] = np.nan
-    df.loc[_flag('position_pinned'), [c for c in positional if c in df.columns]] = np.nan
+    df.loc[not_fitted, [c for c in cols if c in df.columns]] = np.nan
 
-    # A peak that has DECAYED is the opposite case and needs the opposite treatment.
-    # Its intensity is the measurement - blanking it invents a plateau that is not
-    # there, which is the whole point of an I/I0 series - but it has no position, so
-    # it cannot contribute a chemical-shift perturbation. Only the ppm columns go.
-    df.loc[undetected, [c for c in positional if c in df.columns]] = np.nan
+    # A position is a measured shift only where the fit found the peak and was free to
+    # place it. A peak that has decayed below DETECTION_SIGMA_FLOOR has none. Neither
+    # has a fit labelled Failed - a decayed peak fitted free settles on a noise maximum,
+    # at 3 to 5 sigma with an R-squared near zero - nor one stopped on its position
+    # margin or on an end of its intensity box, which is sized from its neighbours'
+    # seeds. Their INTENSITY stays: each is the fitted signal at that position, and
+    # blanking it invents a plateau that is not there.
+    no_position = (failed | _flag('position_pinned') | _flag('intensity_pinned')
+                   | (sigma < DETECTION_SIGMA_FLOOR))
+    df.loc[no_position, [c for c in positional if c in df.columns]] = np.nan
 
     residues = {}
     for assignment, g in df.groupby('assignment'):
         row = {'points': list(points),
-               'n_failed_points': int(failed.reindex(g.index, fill_value=False).sum())}
+               'n_failed_points': int(not_fitted.reindex(g.index, fill_value=False).sum())}
         for c in cols:
             if c in g.columns:
                 # Collapse any duplicate rows at the same point to one value (mean,
@@ -238,8 +234,8 @@ def load_titration_tracking(csv_path):
     Columns look like: Assignment, {label}_Position_X, {label}_Position_Y,
     {label}_Height, {label}_Volume, ... for each titration point label. A point whose
     {label}_Quality is 'Failed' is blanked in every column. The table carries no
-    detection sigma, so that includes the Failed points measured below the noise, whose
-    intensity the tidy loader keeps.
+    detection sigma, so it cannot tell a Failed fit from a point that was not fitted,
+    and that includes the Failed fits whose intensity the tidy loader keeps.
     """
     df = pd.read_csv(csv_path, dtype={'Assignment': str})
     labels = [c[:-len('_Position_X')] for c in df.columns if c.endswith('_Position_X')]
@@ -258,8 +254,8 @@ def load_titration_tracking(csv_path):
         failed = {lbl for lbl in labels
                   if str(row.get(f'{lbl}_Quality', '')).strip().lower() == 'failed'}
         rec = {'points': list(points), 'n_failed_points': len(failed)}
-        # As load_titration_tidy: a point on its intensity floor is blanked in every
-        # column, a position on its margin or below detection only in the position columns.
+        # As load_titration_tidy: a fit stopped on its position margin or on an end of
+        # its intensity box, or below detection, loses only its position.
         def _flag_true(col):
             if col not in df.columns or pd.isna(row[col]):
                 return False
@@ -282,8 +278,8 @@ def load_titration_tracking(csv_path):
                 col = f'{lbl}_{suffix}'
                 is_pos = suffix.startswith('Position')
                 blocked = (lbl in failed
-                           or _flag_true(f'{lbl}_Intensity_Pinned')
                            or (is_pos and (_flag_true(f'{lbl}_Position_Pinned')
+                                           or _flag_true(f'{lbl}_Intensity_Pinned')
                                            or _undetected(lbl))))
                 usable = col in df.columns and pd.notna(row[col]) and not blocked
                 vals.append(float(row[col]) if usable else np.nan)

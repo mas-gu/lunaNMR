@@ -204,11 +204,10 @@ def _runs_with_failed_points():
 @pytest.mark.skipif(not _runs_with_failed_points(), reason="data_test not present")
 @pytest.mark.parametrize("tidy,tracking", _runs_with_failed_points())
 def test_tracking_blanks_the_points_the_tidy_file_of_the_same_run_marks_failed(tidy, tracking):
-    # The tracking table carries no detection sigma, so it cannot tell a Failed fit that
-    # measured its peak below the noise from one that measured nothing: it blanks both,
-    # where the tidy file keeps the intensity of the first.
-    from kd_input import (DETECTION_SIGMA_FLOOR, _to_point, load_titration_tidy,
-                          load_titration_tracking)
+    # The tracking table carries no detection sigma, so it cannot tell a Failed fit from
+    # a point that was not fitted: it blanks both, where the tidy file keeps the
+    # intensity of the first.
+    from kd_input import _to_point, load_titration_tidy, load_titration_tracking
     points, by_tidy = load_titration_tidy(str(tidy))
     _, by_tracking = load_titration_tracking(str(tracking))
     rows = pd.read_csv(tidy)
@@ -221,8 +220,7 @@ def test_tracking_blanks_the_points_the_tidy_file_of_the_same_run_marks_failed(t
             row["assignment"], row["spectrum_name"])
     sigma = (failed["detection_sigma"] if "detection_sigma" in failed
              else pd.Series(np.nan, index=failed.index))
-    below_noise = failed[sigma < DETECTION_SIGMA_FLOOR]
-    kept_by_tidy = below_noise["assignment"].astype(str).value_counts()
+    kept_by_tidy = failed[sigma.notna()]["assignment"].astype(str).value_counts()
     for name, rec in by_tidy.items():
         if name in by_tracking:
             assert by_tracking[name]["n_failed_points"] == (

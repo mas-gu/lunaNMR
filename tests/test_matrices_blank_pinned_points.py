@@ -146,15 +146,19 @@ def test_kd_reading_the_tracking_csv_keeps_the_intensity_of_a_position_pinned_po
     assert pd.notna(pinned['ppm_x'][0]), 'blanking is point-wise'
 
 
-def test_kd_reading_the_tracking_csv_blanks_an_intensity_pinned_point(tmp_path):
+def test_kd_reading_the_tracking_csv_drops_only_the_position_of_an_intensity_pinned_point(tmp_path):
     """The tracking CSV keeps every value and marks the bounds in `{pt}_Position_Pinned`
     and `{pt}_Intensity_Pinned`. Written by the real formatter, read by the real Kd
     loader: the flag survives the CSV as text ('1.0'), which is where a loader can
-    silently miss it."""
+    silently miss it. A titration keeps the intensity of such a fit - a signal close to
+    zero is still the signal - and not its position."""
     path = _tracking_csv(tmp_path, _peak('Pinned', 1.0e6, intensity_pinned=True))
     points, residues = _load_tracking(path)
     pinned, healthy = residues['Pinned'], residues['Healthy']
+    for key in ('ppm_x', 'ppm_y'):
+        assert pd.isna(pinned[key][1]), f'{key} of a fit on its intensity bound was read as a shift'
+    for key in ('height', 'volume'):
+        assert pd.notna(pinned[key][1]), f'{key} of a fitted point was dropped'
     for key in ('height', 'volume', 'ppm_x', 'ppm_y'):
-        assert pd.isna(pinned[key][1]), f'{key} taken from a bound was read as data'
         assert pd.notna(pinned[key][0]), 'blanking is point-wise'
         assert pd.notna(healthy[key][1])

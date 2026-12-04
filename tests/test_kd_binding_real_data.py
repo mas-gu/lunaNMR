@@ -44,16 +44,16 @@ def _failed(row):
     return str(row.quality).lower() == "failed"
 
 
-def _lost_to_a_failed_fit(row):
-    """A Failed point that measured nothing. One the fit measured below 3 sigma is a
-    decayed peak: it keeps its intensity."""
-    return _failed(row) and not row.detection_sigma < 3.0
+def _not_fitted(row):
+    """A Failed point that reports no sigma: the fit did not run, or the series was
+    written before the sigma was. Its values are placeholders."""
+    sigma = getattr(row, "detection_sigma", float("nan"))
+    return _failed(row) and sigma != sigma
 
 
 def _usable_intensity(row):
-    """A point the intensity fit keeps: not lost to a failed fit, not on its intensity
-    floor, and of either sign."""
-    return not _lost_to_a_failed_fit(row) and row.intensity_pinned != 1 and row.height != 0
+    """A point the intensity fit keeps: every fitted one, of either sign."""
+    return not _not_fitted(row) and row.height != 0
 
 
 def _partially_failed(data):
@@ -96,9 +96,7 @@ def dnaja1_tidy(tmp_path_factory):
 @pytest.fixture(scope="session")
 def dnaja1_tidy_unflagged(dnaja1_tidy, tmp_path_factory):
     """The same series without the bound and detection flags, as a series written
-    before those existed is. On the flagged series every broken reference is also
-    pinned on a bound and is blanked before the reference-ratio check can see it, so
-    only here does that check - and its threshold - decide anything."""
+    before those existed is: every Failed point is read as not fitted."""
     out = tmp_path_factory.mktemp("dnaja1_unflagged") / dnaja1_tidy.name
     pd.read_csv(dnaja1_tidy).drop(
         columns=["detection_sigma", "position_pinned", "intensity_pinned"]).to_csv(
@@ -168,9 +166,10 @@ class TestDummyResiduesAreExcluded:
 
 
 class TestFailedPointsAreExcluded:
-    """The series pipeline already labels unusable fits quality='Failed' and writes a
-    0.1 height sentinel. The Kd path consumes them unfiltered. A negative height is no
-    longer a sentinel: a peak inside the noise is fitted with a signed intensity."""
+    """A Failed point with no sigma was not fitted, and its values are placeholders: it
+    reaches no fit. That is every Failed point of a series written before the sigma was
+    (dnaja1_tidy_unflagged). A Failed fit that reports its sigma is a fitted signal -
+    typically a decayed peak on a noise maximum - and its intensity is kept."""
 
     def test_the_series_really_does_label_them(self, dnaja1_tidy):
         """Guards the premise: if this stops holding, the tests below are meaningless."""
@@ -180,31 +179,35 @@ class TestFailedPointsAreExcluded:
         negative = df[df["height"] < 0]["quality"].astype(str).str.lower()
         assert (negative != "failed").any(), "a measured negative height is not a failure"
 
-    def test_failed_points_do_not_reach_the_fit(self, dnaja1_tidy, tmp_path):
-        data, _ = _fit(dnaja1_tidy, tmp_path / "kd")
+    def test_unfitted_points_do_not_reach_the_fit(self, dnaja1_tidy_unflagged, tmp_path):
+        data, _ = _fit(dnaja1_tidy_unflagged, tmp_path / "kd")
         res, _lost = _partially_failed(data)
-        failed = _points(dnaja1_tidy, res, _lost_to_a_failed_fit)
+        failed = _points(dnaja1_tidy_unflagged, res, _not_fitted)
         assert failed
         assert not set(failed) & set(_by_residue(data)[res]["intensity"]["L"])
 
-    def test_a_failed_point_measured_below_the_noise_reaches_the_fit(self, dnaja1_tidy, tmp_path):
-        """A decayed peak fitted free lands on a noise maximum and is labelled Failed.
-        Its height below 3 sigma is the measurement of its absence."""
+    @pytest.mark.parametrize("which", ["failed", "intensity_pinned"])
+    def test_a_fitted_point_reaches_the_fit_whatever_its_label(self, dnaja1_tidy, tmp_path, which):
+        """A decayed peak fitted free lands on a noise maximum and is labelled Failed, or
+        stops on an end of its intensity box. Either way its height is the fitted signal."""
         data, _ = _fit(dnaja1_tidy, tmp_path / "kd")
         df = pd.read_csv(dnaja1_tidy)
-        decayed = df[(df["quality"].astype(str).str.lower() == "failed")
-                     & (df["detection_sigma"] < 3.0) & (df["intensity_pinned"] != 1)]
+        flagged = (df["quality"].astype(str).str.lower() == "failed" if which == "failed"
+                   else df["intensity_pinned"] == 1)
         reached = 0
-        for row in decayed.itertuples():
+        for row in df[flagged & df["detection_sigma"].notna()].itertuples():
             fitted = (_by_residue(data)[row.assignment].get("intensity") or {}).get("L")
             if fitted:
                 assert float(row.spectrum_name) * float(P0) in fitted, row.assignment
                 reached += 1
-        assert reached, "no Failed point below the noise belongs to a fitted residue"
+        assert reached, f"no {which} point belongs to a fitted residue"
 
-    def test_the_exclusion_count_is_reported_not_silent(self, dnaja1_tidy, tmp_path):
+    def test_a_fitted_series_loses_no_point_to_a_failed_fit(self, dnaja1_tidy, tmp_path):
+        assert not _fit(dnaja1_tidy, tmp_path / "kd")[0]["metadata"].get("n_failed_points")
+
+    def test_the_exclusion_count_is_reported_not_silent(self, dnaja1_tidy_unflagged, tmp_path):
         """Reported per residue, so a reader can see which residues lost what."""
-        lost = _fit(dnaja1_tidy, tmp_path / "kd")[0]["metadata"].get("n_failed_points")
+        lost = _fit(dnaja1_tidy_unflagged, tmp_path / "kd")[0]["metadata"].get("n_failed_points")
         assert lost and sum(lost.values()) > 0
 
     def test_a_residue_left_with_too_few_points_says_so(self, dnaja1_tidy, tmp_path):
@@ -303,17 +306,25 @@ class TestExclusionIsPointWiseNotResidueWise:
     """A residue with one unusable point keeps its remaining good points. Dropping the
     whole residue would silently discard measured data and nothing would report it."""
 
-    def test_a_residue_with_bad_points_is_still_fitted(self, dnaja1_tidy, tmp_path):
-        data, _ = _fit(dnaja1_tidy, tmp_path / "kd")
+    def test_a_residue_with_bad_points_is_still_fitted(self, dnaja1_tidy_unflagged, tmp_path):
+        data, _ = _fit(dnaja1_tidy_unflagged, tmp_path / "kd")
         res, _lost = _partially_failed(data)
         assert res in _by_residue(data)
 
-    def test_it_keeps_every_point_that_was_good(self, dnaja1_tidy, tmp_path):
+    def test_it_keeps_every_point_that_was_good(self, dnaja1_tidy_unflagged, tmp_path):
         """Every usable point, and only those - whichever rule removed the others."""
-        data, _ = _fit(dnaja1_tidy, tmp_path / "kd")
+        data, _ = _fit(dnaja1_tidy_unflagged, tmp_path / "kd")
         res, _lost = _partially_failed(data)
         assert sorted(_by_residue(data)[res]["intensity"]["L"]) == \
-            _points(dnaja1_tidy, res, _usable_intensity)
+            _points(dnaja1_tidy_unflagged, res, _usable_intensity)
+
+    def test_a_fitted_series_keeps_every_point_of_every_fitted_residue(self, dnaja1_tidy, tmp_path):
+        data, _ = _fit(dnaja1_tidy, tmp_path / "kd")
+        fitted = {res: f["intensity"]["L"] for res, f in _by_residue(data).items()
+                  if (f.get("intensity") or {}).get("L")}
+        assert fitted
+        for res, concentrations in fitted.items():
+            assert sorted(concentrations) == _points(dnaja1_tidy, res, _usable_intensity), res
 
     def test_residues_with_one_bad_point_are_not_wholesale_dropped(self, dnaja1_tidy, tmp_path):
         """10 residues carry >=1 Failed point; only a residue failing at every point
