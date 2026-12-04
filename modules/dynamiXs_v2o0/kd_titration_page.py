@@ -76,7 +76,7 @@ class KdTitrationPage(BasePage):
             "No titration-mode series in this project — run a series in Titration mode, "
             "or use Browse CSV…",
             include=lambda br: getattr(br, 'series_mode', 'time') == 'titration',
-            max_height=110)
+            max_height=110, unlisted_reason="not run in Titration mode")
 
         row = QHBoxLayout()
         row.setSpacing(SPACING_SM)

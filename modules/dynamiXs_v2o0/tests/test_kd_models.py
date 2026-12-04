@@ -98,6 +98,28 @@ class TestObservables:
             math.hypot(0.3, 0.14 * 1.0))
         assert pair_observable(s, 0, 1, "intensity", value="height") == pytest.approx(0.5)
 
+    def _decayed(self):
+        """Present at the reference, gone at the last point: no position, noise height."""
+        nan = float("nan")
+        return {"ppm_x": [8.0, 8.1, nan], "ppm_y": [120.0, 120.5, nan],
+                "height": [1000.0, 500.0, -20.0], "volume": [2000.0, 1000.0, -40.0]}
+
+    def test_a_decayed_peak_has_an_intensity_ratio_and_no_csp(self):
+        import math
+        from kd_models import ref_point_values
+        fits = [{"residue": "K14", "series": self._decayed()}]
+        _, ratio = ref_point_values(fits, 0, 2, "intensity", value="height")
+        _, csp = ref_point_values(fits, 0, 2, "csp")
+        assert ratio[0] == pytest.approx(-0.02)
+        assert math.isnan(csp[0])
+
+    def test_an_intensity_ratio_needs_a_measured_reference(self):
+        import math
+        from kd_models import ref_point_values
+        fits = [{"residue": "K14", "series": self._decayed()}]
+        _, ratio = ref_point_values(fits, 2, 1, "intensity", value="height")
+        assert math.isnan(ratio[0])
+
     def test_ref_point_values_marks_absent_as_nan(self):
         import math
         from kd_models import ref_point_values

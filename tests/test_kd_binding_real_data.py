@@ -26,8 +26,8 @@ DNAJA1_ROWS = 69
 DNAJA1_REAL = 68
 ERDJ6_REAL = 60
 
-# 43GluH is noise at every point - within 4 sigma, six of seven negative - so no point is
-# a usable intensity, and there is nothing to fit a three-parameter decay to.
+# 43GluH is noise at every point - within 4 sigma, six of seven negative, the reference
+# among them - so it has no I0, and there is nothing to fit a three-parameter decay to.
 UNFITTABLE_RESIDUE = "43GluH"
 # The intensity model has three free parameters (I0, I_inf, Kd).
 MIN_POINTS = 4
@@ -44,9 +44,16 @@ def _failed(row):
     return str(row.quality).lower() == "failed"
 
 
+def _lost_to_a_failed_fit(row):
+    """A Failed point that measured nothing. One the fit measured below 3 sigma is a
+    decayed peak: it keeps its intensity."""
+    return _failed(row) and not row.detection_sigma < 3.0
+
+
 def _usable_intensity(row):
-    """A point the intensity fit keeps: not Failed, not on its intensity floor, positive."""
-    return not _failed(row) and row.intensity_pinned != 1 and row.height > 0
+    """A point the intensity fit keeps: not lost to a failed fit, not on its intensity
+    floor, and of either sign."""
+    return not _lost_to_a_failed_fit(row) and row.intensity_pinned != 1 and row.height != 0
 
 
 def _partially_failed(data):
@@ -176,18 +183,24 @@ class TestFailedPointsAreExcluded:
     def test_failed_points_do_not_reach_the_fit(self, dnaja1_tidy, tmp_path):
         data, _ = _fit(dnaja1_tidy, tmp_path / "kd")
         res, _lost = _partially_failed(data)
-        failed = _points(dnaja1_tidy, res, _failed)
+        failed = _points(dnaja1_tidy, res, _lost_to_a_failed_fit)
         assert failed
         assert not set(failed) & set(_by_residue(data)[res]["intensity"]["L"])
 
-    def test_no_negative_intensity_reaches_a_fit(self, dnaja1_tidy, tmp_path):
-        """Says only that no negative survives into fitted data. It does NOT prove the
-        exclusion is point-wise — a residue-wise drop would satisfy it too. Point-wise
-        is proven by TestExclusionIsPointWiseNotResidueWise."""
+    def test_a_failed_point_measured_below_the_noise_reaches_the_fit(self, dnaja1_tidy, tmp_path):
+        """A decayed peak fitted free lands on a noise maximum and is labelled Failed.
+        Its height below 3 sigma is the measurement of its absence."""
         data, _ = _fit(dnaja1_tidy, tmp_path / "kd")
-        for res, f in _by_residue(data).items():
-            obs = (f.get("intensity") or {}).get("obs") or []
-            assert all(v >= 0 for v in obs if v is not None), f"{res} fitted a negative intensity"
+        df = pd.read_csv(dnaja1_tidy)
+        decayed = df[(df["quality"].astype(str).str.lower() == "failed")
+                     & (df["detection_sigma"] < 3.0) & (df["intensity_pinned"] != 1)]
+        reached = 0
+        for row in decayed.itertuples():
+            fitted = (_by_residue(data)[row.assignment].get("intensity") or {}).get("L")
+            if fitted:
+                assert float(row.spectrum_name) * float(P0) in fitted, row.assignment
+                reached += 1
+        assert reached, "no Failed point below the noise belongs to a fitted residue"
 
     def test_the_exclusion_count_is_reported_not_silent(self, dnaja1_tidy, tmp_path):
         """Reported per residue, so a reader can see which residues lost what."""
@@ -263,19 +276,27 @@ class TestReferencePointIntegrity:
         assert (broken & labelled_fine).any()
 
 
-class TestNonPositiveIntensitiesAreRejected:
-    """kd_models.peak_present already defines the convention (finite and > 0) so that
-    CSP and intensity treat the same points as missing. The fit path must honour it at
-    every point, not only the reference — excluded, never clamped to zero."""
+class TestADecayedPeakIsMeasuredNotMissing:
+    """A peak inside the noise is fitted with a signed intensity, so a decayed peak's
+    height is noise around zero. The fit takes it as measured: dropping the negative
+    half, or clamping it to zero, leaves a plateau made of the positive half."""
 
-    def test_a_negative_height_is_excluded_rather_than_clamped(self, dnaja1_tidy, tmp_path):
-        """A negative height is the series' sentinel for a failed fit. Excluding says
-        'not measured'; clamping to zero would claim it was measured as zero."""
+    def test_a_negative_height_reaches_the_fit_with_its_sign(self, dnaja1_tidy, tmp_path):
         data, _ = _fit(dnaja1_tidy, tmp_path / "kd")
-        for res, f in _by_residue(data).items():
-            fit = f.get("intensity") or {}
-            for conc, val in zip(fit.get("L") or [], fit.get("obs") or []):
-                assert val > 0, f"{res} fitted I/I0={val} at [L]={conc}"
+        df = pd.read_csv(dnaja1_tidy)
+        negative = df[(df["height"] < 0) & (df["spectrum_name"] > 0)]
+        reached = 0
+        for row in negative.itertuples():
+            fit = _by_residue(data)[row.assignment].get("intensity") or {}
+            if not fit.get("L") or not _usable_intensity(row):
+                continue
+            at = dict(zip(fit["L"], fit["obs"]))
+            reference = df[(df["assignment"] == row.assignment)
+                           & (df["spectrum_name"] == 0)]["height"].iloc[0]
+            assert at[float(row.spectrum_name) * float(P0)] == pytest.approx(
+                row.height / reference, rel=1e-3), row.assignment
+            reached += 1
+        assert reached, "no negative height belongs to a fitted residue"
 
 
 class TestExclusionIsPointWiseNotResidueWise:

@@ -143,7 +143,9 @@ def load_titration_tidy(csv_path):
     the fit. The series writes a sentinel height (0.1, or a negative amplitude) on a
     failed fit; read as a measurement those become a confident intensity of zero and
     an unphysical ratio. Blanking is POINT-WISE: a residue that failed at one point
-    keeps every other point.
+    keeps every other point. A Failed point the fit measured below the noise
+    (detection_sigma under DETECTION_SIGMA_FLOOR) keeps its intensity and loses only
+    its position.
     """
     # Residue names are text: an all-numeric column with a blank would read as float.
     df = pd.read_csv(csv_path, dtype={'assignment': str})
@@ -156,6 +158,14 @@ def load_titration_tidy(csv_path):
     positional = ['ppm_x', 'ppm_y']
     failed = (df['quality'].astype(str).str.strip().str.lower() == 'failed'
               if 'quality' in df.columns else pd.Series(False, index=df.index))
+    # A peak that has decayed below the noise is often labelled Failed: fitted free, it
+    # settles on a noise maximum with an R-squared near zero. Its height under 3 sigma
+    # is still the measurement - the peak is gone - so it is not a failure to blank.
+    # A fit that reported no sigma measured nothing and stays one.
+    undetected = (df['detection_sigma'].notna()
+                  & (df['detection_sigma'] < DETECTION_SIGMA_FLOOR)
+                  if 'detection_sigma' in df.columns else pd.Series(False, index=df.index))
+    failed &= ~undetected
 
     # A value taken from the INTENSITY floor is not a measurement of anything. The floor
     # is cluster-relative - 0.1% of the brightest member's seed - so a weak member of a
@@ -190,10 +200,7 @@ def load_titration_tidy(csv_path):
     # Its intensity is the measurement - blanking it invents a plateau that is not
     # there, which is the whole point of an I/I0 series - but it has no position, so
     # it cannot contribute a chemical-shift perturbation. Only the ppm columns go.
-    if 'detection_sigma' in df.columns:
-        sigma = df['detection_sigma']
-        undetected = sigma.notna() & (sigma < DETECTION_SIGMA_FLOOR)
-        df.loc[undetected, [c for c in positional if c in df.columns]] = np.nan
+    df.loc[undetected, [c for c in positional if c in df.columns]] = np.nan
 
     residues = {}
     for assignment, g in df.groupby('assignment'):
@@ -230,7 +237,9 @@ def load_titration_tracking(csv_path):
 
     Columns look like: Assignment, {label}_Position_X, {label}_Position_Y,
     {label}_Height, {label}_Volume, ... for each titration point label. A point whose
-    {label}_Quality is 'Failed' is blanked in every column, as the tidy loader does.
+    {label}_Quality is 'Failed' is blanked in every column. The table carries no
+    detection sigma, so that includes the Failed points measured below the noise, whose
+    intensity the tidy loader keeps.
     """
     df = pd.read_csv(csv_path, dtype={'Assignment': str})
     labels = [c[:-len('_Position_X')] for c in df.columns if c.endswith('_Position_X')]
@@ -364,9 +373,10 @@ def intensity_ratio_series(residue, value='height', ref_max_ratio=None):
     wrong, not that the peak grew. Such a reference rescales the WHOLE residue rather
     than degrading one point, and it survives a quality label of 'Good'.
 
-    Non-positive intensities at other points are undefined too, and are dropped
-    point-wise. kd_models.peak_present already defines presence as finite and > 0;
-    this keeps the fit path honouring the same rule.
+    A negative intensity at any other point is kept. A peak that has decayed is
+    fitted with a signed intensity, so its height is noise around zero: dropping the
+    negative half would leave a plateau made of the positive half. An intensity of
+    exactly 0.0 is the placeholder of a point that was never fitted, and is dropped.
     """
     v = np.asarray(residue[value], dtype=float)
     ref = v[0]
@@ -374,5 +384,5 @@ def intensity_ratio_series(residue, value='height', ref_max_ratio=None):
         return [float('nan')] * len(v)
     if not reference_usable(v, ref, ref_max_ratio):
         return [float('nan')] * len(v)
-    v = np.where(np.isfinite(v) & (v > 0.0), v, np.nan)
+    v = np.where(v != 0.0, v, np.nan)
     return list(v / ref)

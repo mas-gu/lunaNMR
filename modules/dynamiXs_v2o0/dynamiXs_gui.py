@@ -434,10 +434,13 @@ class BasePage(QWidget):
             return None
         return units
 
-    def _add_series_panel(self, layout, hint, empty_text, include=None, max_height=120):
+    def _add_series_panel(self, layout, hint, empty_text, include=None, max_height=120,
+                          unlisted_reason=None):
         """Add the draggable list of the project's series, with its hint, an empty-state
-        line and a refresh button, to `layout`. `include` filters as _get_available_series."""
+        line and a refresh button, to `layout`. `include` filters as _get_available_series;
+        the series it leaves out are named on a line that gives `unlisted_reason`."""
         self._series_include = include
+        self._series_unlisted_reason = unlisted_reason
         hint_label = create_secondary_label(hint)
         hint_label.setWordWrap(True)
         layout.addWidget(hint_label)
@@ -449,6 +452,10 @@ class BasePage(QWidget):
         self.series_list_widget.setMaximumHeight(max_height)
         self.series_list_widget.setVisible(False)  # Hidden until populated
         layout.addWidget(self.series_list_widget)
+        self.unlisted_series_label = create_secondary_label("")
+        self.unlisted_series_label.setWordWrap(True)
+        self.unlisted_series_label.setVisible(False)
+        layout.addWidget(self.unlisted_series_label)
         refresh_row = QFrame()
         refresh_layout = create_h_layout(SPACING_SM)
         refresh_row.setLayout(refresh_layout)
@@ -459,7 +466,8 @@ class BasePage(QWidget):
         QTimer.singleShot(100, self._populate_series_list)
 
     def _populate_series_list(self):
-        """Fill the draggable series list; show the empty-state line when there are none."""
+        """Fill the draggable series list; show the empty-state line when there are none,
+        and name the project's series the page's filter leaves out."""
         if not hasattr(self, 'series_list_widget'):
             return
         self.series_list_widget.clear()
@@ -473,6 +481,13 @@ class BasePage(QWidget):
             if s['csv_path']:
                 item.setToolTip(f"CSV: {s['csv_path']}")
             self.series_list_widget.addItem(item)
+        listed = {s['name'] for s in series}
+        saved_series = getattr(self._lunanmr_main_window(), 'saved_series', {}) or {}
+        unlisted = [name for name in saved_series if name not in listed]
+        self.unlisted_series_label.setText(
+            f"{len(unlisted)} series not listed ({self._series_unlisted_reason}): "
+            f"{', '.join(unlisted)}")
+        self.unlisted_series_label.setVisible(bool(unlisted))
 
     # ---------- layout helpers shared by the pages ----------
 
