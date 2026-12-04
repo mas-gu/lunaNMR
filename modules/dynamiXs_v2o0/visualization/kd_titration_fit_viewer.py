@@ -353,9 +353,9 @@ class KdTitrationFitViewer(QMainWindow):
         meta = self.data.get("metadata", {})
         alpha = float(meta.get("alpha", 0.14))
         value = meta.get("intensity_value", "height")
-        # "Missing" is the SAME for both observables: the peak must be present (detected
-        # position + a real intensity) at both endpoints, so a residue isn't shown as
-        # present in one mode and grey in the other. (ref_point_values applies that rule.)
+        # A CSP bar needs the peak present (detected position + a real intensity) at both
+        # endpoints; an intensity bar needs only a usable reference, so a peak that has
+        # decayed shows its ratio and is grey in CSP. (ref_point_values applies that rule.)
         names, vals = ref_point_values(self.fits, i, j, obs, alpha=alpha, value=value,
                                        ref_max_ratio=meta.get("ref_max_ratio"))
         bar_color = "seagreen" if obs == "csp" else "indianred"

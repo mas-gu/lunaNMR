@@ -94,8 +94,8 @@ def compute_csp(dH, dN, alpha=0.14):
 
 def peak_present(series, k, value='height'):
     """True if a residue's peak is genuinely present at point k: a detected position
-    (finite, non-zero sentinel) AND a real intensity (finite, > 0). Used so CSP and
-    intensity treat the same residues as missing."""
+    (finite, non-zero sentinel) AND a real intensity (finite, > 0). What a CSP between
+    two points needs at both; an intensity ratio needs only a usable reference."""
     px = np.asarray(series.get('ppm_x', []), float)
     py = np.asarray(series.get('ppm_y', []), float)
     v = np.asarray(series.get(value, []), float)
@@ -112,7 +112,9 @@ def pair_observable(series, i, j, obs, alpha=0.14, value='height', ref_max_ratio
     obs='csp'  -> CSP (ppm) from the position shift: sqrt(ΔδH² + (alpha·ΔδN)²).
     obs='intensity' -> ratio v[j]/v[i] of the chosen value ('height'/'volume').
     Returns NaN if an endpoint is missing — a 0.0 position is the undetected
-    sentinel, a non-positive reference intensity makes the ratio undefined.
+    sentinel, a non-positive reference intensity makes the ratio undefined. A
+    negative intensity at point j is a decayed peak's measurement and is kept; exactly
+    0.0 is the placeholder of a point that was never fitted.
     `ref_max_ratio` is the cap the fit was run with (metadata 'ref_max_ratio').
     """
     if obs == 'csp':
@@ -133,19 +135,21 @@ def pair_observable(series, i, j, obs, alpha=0.14, value='height', ref_max_ratio
     # one, and the figure would be describing a residue the fit already rejected.
     if not reference_usable(v, ref, ref_max_ratio):
         return float('nan')
-    if not np.isfinite(v[j]) or v[j] <= 0.0:
+    if not np.isfinite(v[j]) or v[j] == 0.0:
         return float('nan')
     return float(v[j] / ref)
 
 
 def ref_point_values(fits, i, j, obs, alpha=0.14, value='height', ref_max_ratio=None):
     """(names, vals) of the observable between reference point i and point j for each
-    fit, NaN where the peak is absent (per peak_present) at either endpoint. Shared by
-    the GUI viewer's ref→point bars and the CLI export."""
+    fit. A CSP is NaN where the peak is absent (per peak_present) at either endpoint; an
+    intensity ratio needs no position, so a peak that has decayed at j keeps its ratio.
+    Shared by the GUI viewer's ref→point bars and the CLI export."""
     names, vals = [], []
     for f in fits:
         series = f.get('series')
-        if series and peak_present(series, i, value) and peak_present(series, j, value):
+        if series and (obs != 'csp' or (peak_present(series, i, value)
+                                        and peak_present(series, j, value))):
             v = pair_observable(series, i, j, obs, alpha=alpha, value=value,
                                 ref_max_ratio=ref_max_ratio)
         else:

@@ -115,6 +115,18 @@ class TestCspSeries:
         r = intensity_ratio_series({'height': [200.0, 100.0, 50.0]})
         assert r == [1.0, 0.5, 0.25]
 
+    def test_intensity_ratio_keeps_a_point_measured_below_zero(self):
+        # A decayed peak is noise around zero: dropping the negative half leaves a
+        # plateau made of the positive half.
+        from kd_input import intensity_ratio_series
+        r = intensity_ratio_series({'height': [200.0, 100.0, -10.0, 4.0]})
+        assert r == [1.0, 0.5, -0.05, 0.02]
+
+    def test_intensity_ratio_drops_the_placeholder_of_an_unfitted_point(self):
+        from kd_input import intensity_ratio_series
+        r = intensity_ratio_series({'height': [200.0, 100.0, 0.0]})
+        assert r[:2] == [1.0, 0.5] and np.isnan(r[2])
+
     def test_undetected_position_zero_is_excluded(self):
         from kd_input import csp_series
         # point 2 undetected -> position 0.0 sentinel; must be NaN, not a huge CSP
@@ -192,8 +204,11 @@ def _runs_with_failed_points():
 @pytest.mark.skipif(not _runs_with_failed_points(), reason="data_test not present")
 @pytest.mark.parametrize("tidy,tracking", _runs_with_failed_points())
 def test_tracking_blanks_the_points_the_tidy_file_of_the_same_run_marks_failed(tidy, tracking):
-    # The same series must give the same Kd input whichever of its two CSVs is loaded.
-    from kd_input import _to_point, load_titration_tidy, load_titration_tracking
+    # The tracking table carries no detection sigma, so it cannot tell a Failed fit that
+    # measured its peak below the noise from one that measured nothing: it blanks both,
+    # where the tidy file keeps the intensity of the first.
+    from kd_input import (DETECTION_SIGMA_FLOOR, _to_point, load_titration_tidy,
+                          load_titration_tracking)
     points, by_tidy = load_titration_tidy(str(tidy))
     _, by_tracking = load_titration_tracking(str(tracking))
     rows = pd.read_csv(tidy)
@@ -204,9 +219,14 @@ def test_tracking_blanks_the_points_the_tidy_file_of_the_same_run_marks_failed(t
         k = points.index(_to_point(row["spectrum_name"]))
         assert all(np.isnan(rec[key][k]) for key in ("ppm_x", "ppm_y", "height", "volume")), (
             row["assignment"], row["spectrum_name"])
+    sigma = (failed["detection_sigma"] if "detection_sigma" in failed
+             else pd.Series(np.nan, index=failed.index))
+    below_noise = failed[sigma < DETECTION_SIGMA_FLOOR]
+    kept_by_tidy = below_noise["assignment"].astype(str).value_counts()
     for name, rec in by_tidy.items():
         if name in by_tracking:
-            assert by_tracking[name]["n_failed_points"] == rec["n_failed_points"], name
+            assert by_tracking[name]["n_failed_points"] == (
+                rec["n_failed_points"] + kept_by_tidy.get(name, 0)), name
 
 
 _BINDING_TIDY = _DATA_TEST / "data_binding" / "tidy" / "DNAJA1_HSPA8_tidy.csv"

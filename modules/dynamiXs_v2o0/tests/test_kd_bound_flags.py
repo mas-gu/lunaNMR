@@ -57,6 +57,44 @@ def test_a_decayed_peak_keeps_its_intensity_and_loses_its_position(tmp_path):
         'a peak that is gone has no position')
 
 
+def test_a_failed_fit_below_the_noise_keeps_its_intensity_and_loses_its_position(tmp_path):
+    """A decayed peak fitted free settles on a noise maximum with an R-squared near zero
+    and is labelled Failed. Its height below 3 sigma still says the peak is gone."""
+    path = _csv(tmp_path, [_row(0.0, 'A1'),
+                           _row(1.0, 'A1', height=5.0e7, volume=9.0e7, quality='Failed',
+                                r_squared=0.08, detection_sigma=2.2)])
+    _, residues = load_titration_tidy(path)
+    a1 = residues['A1']
+    assert a1['height'][1] == pytest.approx(5.0e7)
+    assert a1['volume'][1] == pytest.approx(9.0e7)
+    assert pd.isna(a1['ppm_x'][1]) and pd.isna(a1['ppm_y'][1])
+    assert a1['n_failed_points'] == 0, 'no point was lost to the failed fit'
+
+
+@pytest.mark.parametrize('sigma', [3.0, 12.0, float('nan')])
+def test_a_failed_fit_not_measured_below_the_noise_is_blanked_everywhere(tmp_path, sigma):
+    """At 3 sigma or more the fit failed on a peak that is there, and a fit that reported
+    no sigma measured nothing: its height is a placeholder."""
+    path = _csv(tmp_path, [_row(0.0, 'A1'),
+                           _row(1.0, 'A1', height=5.0e8, volume=9.0e8, quality='Failed',
+                                r_squared=0.08, detection_sigma=sigma)])
+    _, residues = load_titration_tidy(path)
+    a1 = residues['A1']
+    for key in ('height', 'volume', 'ppm_x', 'ppm_y'):
+        assert pd.isna(a1[key][1]), f'{key} survived a failed fit'
+    assert a1['n_failed_points'] == 1
+
+
+def test_a_failed_fit_below_the_noise_on_its_intensity_floor_is_blanked(tmp_path):
+    """The floor still wins: the number came from the bound, whatever its size."""
+    path = _csv(tmp_path, [_row(0.0, 'A1'),
+                           _row(1.0, 'A1', height=4.0e6, volume=8.0e6, quality='Failed',
+                                detection_sigma=0.4, intensity_pinned=True)])
+    _, residues = load_titration_tidy(path)
+    for key in ('height', 'volume', 'ppm_x', 'ppm_y'):
+        assert pd.isna(residues['A1'][key][1]), f'{key} survived a bound-pinned point'
+
+
 def test_a_bound_pinned_point_is_blanked_everywhere(tmp_path):
     """Its intensity came from a cluster-relative floor - its neighbours' seeds."""
     path = _csv(tmp_path, [_row(0.0, 'A1'),
