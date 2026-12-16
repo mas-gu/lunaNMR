@@ -9,17 +9,20 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_citation_cff_references_incyclo_methodology_paper():
+def test_citation_cff_cites_lunanmr_software_only():
     citation_path = REPO_ROOT / "CITATION.cff"
     assert citation_path.is_file(), "CITATION.cff must exist at repository root"
     text = citation_path.read_text(encoding="utf-8")
     assert "cff-version: 1.2.0" in text
+    assert "type: software" in text
     assert 'version: "1.1.0"' in text
+    assert "given-names: Guillaume" in text
+    assert "family-names: Mas" in text
     assert "license: MIT" in text
     assert "https://github.com/mas-gu/lunaNMR" in text
-    assert "10.1038/s41467-025-60343-x" in text
-    assert "Nature Communications" in text
-    assert "5086" in text
+    assert "preferred-citation" not in text
+    assert "10.1038/s41467-025-60343-x" not in text
+    assert "affiliation:" not in text
 
 
 def test_pyproject_metadata_and_optional_extras():

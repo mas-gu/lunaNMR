@@ -146,19 +146,15 @@ QT_QPA_PLATFORM=offscreen python -m pytest \
 
 ## Citation
 
-If you use `lunaNMR` in your research, please cite the software ([CITATION.cff](CITATION.cff)) and the associated methodology article:
-
-> Mas, G. & Hiller, S. Mechanism of ATP hydrolysis in the Hsp70 BiP nucleotide-binding domain. *Nature Communications* **16**, 5086 (2025). https://doi.org/10.1038/s41467-025-60343-x
+If you use `lunaNMR` in your research, please cite the software ([CITATION.cff](CITATION.cff)):
 
 ```bibtex
-@article{MasHiller2025,
-  title   = {Mechanism of {ATP} hydrolysis in the {Hsp70} {BiP} nucleotide-binding domain},
-  author  = {Mas, Guillaume and Hiller, Sebastian},
-  journal = {Nature Communications},
-  volume  = {16},
-  pages   = {5086},
-  year    = {2025},
-  doi     = {10.1038/s41467-025-60343-x}
+@software{lunaNMR,
+  title   = {lunaNMR: Automated High-Throughput 1D/2D NMR Peak Deconvolution, Series Integration, and Dynamics Suite},
+  author  = {Mas, Guillaume},
+  version = {1.1.0},
+  url     = {https://github.com/mas-gu/lunaNMR},
+  license = {MIT}
 }
 ```
 

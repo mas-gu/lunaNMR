@@ -66,7 +66,8 @@ def test_readme_is_accurate_and_makes_no_unimplemented_kinetic_nus_or_cest_fitte
     assert "examples/quickstart_series_integration.py" in readme
     assert "ChemEx" in readme
     assert "CITATION.cff" in readme
-    assert "10.1038/s41467-025-60343-x" in readme
+    assert "@software{lunaNMR" in readme
+    assert "10.1038/s41467-025-60343-x" not in readme
     assert "kinetic-NUS" not in readme
     assert "Kinetic-NUS" not in readme
     assert "KINETIC_NUS_MULTIPLEXING" not in readme

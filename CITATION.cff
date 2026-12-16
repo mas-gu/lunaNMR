@@ -1,12 +1,11 @@
 cff-version: 1.2.0
 title: "lunaNMR: Automated high-throughput 1D/2D NMR peak deconvolution, series integration, and relaxation/titration analysis"
-message: "If you use lunaNMR in your research, please cite the software and the associated NMR methodology paper."
+message: "If you use lunaNMR in your research, please cite this software."
 type: software
 version: "1.1.0"
 authors:
   - given-names: Guillaume
     family-names: Mas
-    affiliation: "Biozentrum, University of Basel"
 repository-code: "https://github.com/mas-gu/lunaNMR"
 url: "https://mas-gu.github.io/lunaNMR/"
 license: MIT
@@ -16,18 +15,4 @@ keywords:
   - Voigt fitting
   - relaxation dynamics
   - binding titration
-  - in-cyclo NMR
   - CCPNmr plugin
-preferred-citation:
-  type: article
-  authors:
-    - given-names: Guillaume
-      family-names: Mas
-    - given-names: Sebastian
-      family-names: Hiller
-  title: "Mechanism of ATP hydrolysis in the Hsp70 BiP nucleotide-binding domain"
-  journal: "Nature Communications"
-  year: 2025
-  volume: 16
-  start: 5086
-  doi: "10.1038/s41467-025-60343-x"
