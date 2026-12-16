@@ -140,6 +140,7 @@ venv.bak/
 
 # mypy
 .mypy_cache/
+.ruff_cache/
 .dmypy.json
 dmypy.json
 
@@ -228,12 +229,19 @@ $RECYCLE.BIN/
 # .nfs files are created when an open file is removed but is still being accessed
 .nfs*
 
-# NMR-specific files
+# NMR-specific files and raw Bruker acquisition/processed scratch directories
 *.ft2
 *.ft1
 *.ft
 *.ser
 *.fid
+**/fid
+**/ser
+pdata/
+*.2rr
+*.2ii
+*.1r
+*.1i
 *.dx
 *.pipe
 *.tab
@@ -242,8 +250,9 @@ $RECYCLE.BIN/
 *.ucsf
 *.nmrML
 *.jdx
-*.dx
 *.mnova
+!/examples/demo_data/
+!/examples/demo_data/**
 
 # Processed data files
 *.csv
@@ -261,6 +270,7 @@ plots/
 exports/
 backup/
 temp/
+examples/output/
 
 # Configuration files (user-specific)
 *.config
