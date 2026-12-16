@@ -31,6 +31,7 @@ All detection/fitting parameters live behind the **Expert Mode** button (not nee
 | [CLI_AGENTS_DEEP/](CLI_AGENTS_DEEP/) | Long-form agent runbooks — relaxation and affinity, with the physical QC bands |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | System design and data flow |
 | [ALGORITHMS.md](ALGORITHMS.md) | Peak detection, clustering, PS2D fitting |
+| [CCPNMR_PLUGIN_ARCHITECTURE.md](CCPNMR_PLUGIN_ARCHITECTURE.md) | CCPNmr AnalysisAssign V3 plugin & Python bridge (`SpectrumGroup`, NEF, ChemEx/CSV export) |
 
 ---
 
