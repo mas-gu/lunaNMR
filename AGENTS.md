@@ -1,7 +1,11 @@
 # AGENTS.md — driving lunaNMR from an agent
 
-LunaNMR is an NMR peak-analysis and integration suite. Every analysis the GUI performs is
-also reachable headlessly, with no display, through one CLI.
+LunaNMR is an NMR peak-analysis and integration suite. Every quantitative fitting and
+series-analysis workflow the GUI performs is reachable headlessly, with no display, through
+one CLI (interactive visual inspection and overlay figure exports such as
+`lunaNMR/gui/dialogs/spectral_inspector.py` — 2D contour PDF export and multi-page peak
+1D-trace PDF export via `export_1d_traces_pdf` — live in the Qt dialog layer and can be
+called headlessly under `QT_QPA_PLATFORM=offscreen` or via their pure Matplotlib helpers).
 
 ```bash
 cd lunaNMR
@@ -45,7 +49,7 @@ later step depends on.
 
 ## Repository layout
 
-- `lunaNMR/` — the package (`cli.py` is the CLI entry point; `core/` holds the fitting engines).
+- `lunaNMR/` — the package (`cli.py` is the CLI entry point; `core/` holds the fitting engines; `gui/dialogs/spectral_inspector.py` holds multi-spectrum visual overlay, 2D vector PDF export, and multi-page overlaid 1D trace PDF export).
 - `modules/` — the analysis modules (dynamiXs relaxation, Kd titration, 1D integration), kept beside the package and not inside it.
 - `docs/` — everything above.
 

@@ -37,6 +37,11 @@ logger = logging.getLogger(__name__)
 # in a zoomed region need well over 1× the axis range to be readable.
 TRACE_SCALE_MAX_PERCENT = 2000
 
+# Defaults for multi-page 1D trace PDF export
+TRACE_DEFAULT_HALF_WINDOW_F2 = 0.25   # ±0.25 ppm around ¹H peak position
+TRACE_DEFAULT_HALF_WINDOW_F1 = 2.0    # ±2.0 ppm around ¹⁵N/¹³C peak position
+TRACE_PANELS_PER_PAGE = 4             # 2×2 grid per PDF page
+
 # Default color palette — mirrors MultiSpectrumViewerDialog
 DEFAULT_COLORS = [
     '#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd',
@@ -337,6 +342,7 @@ class SpectrumLibraryPanel(QWidget):
     horizontal_trace_toggled = Signal(bool)
     vertical_trace_toggled = Signal(bool)
     trace_scale_changed = Signal(float)         # trace amplitude fraction (0–1)
+    export_1d_traces_requested = Signal()
     reset_zoom_requested = Signal()
     peak_markers_toggled = Signal(bool)         # show markers
     shift_apply_requested = Signal(float, float)  # h_shift, n_shift
@@ -439,6 +445,14 @@ class SpectrumLibraryPanel(QWidget):
         self._trace_scale_spin.valueChanged.connect(self._on_trace_scale_typed)
         scale_row.addWidget(self._trace_scale_spin)
         layout.addLayout(scale_row)
+
+        self._export_traces_btn = QPushButton('Export 1D Traces…')
+        self._export_traces_btn.setToolTip(
+            'Choose assigned peaks and export overlaid 1D traces across visible spectra to PDF'
+        )
+        self._export_traces_btn.setStyleSheet(_SECONDARY_BTN_STYLE)
+        self._export_traces_btn.clicked.connect(self.export_1d_traces_requested)
+        layout.addWidget(self._export_traces_btn)
         return group
 
     def _build_display_controls(self) -> QGroupBox:
@@ -1034,7 +1048,8 @@ class InspectorCanvas(QWidget):
         x_range = xlim[1] - xlim[0]
         y_range = ylim[1] - ylim[0]
 
-        idx = 0
+        visible_specs = []
+        shared_max = 0.0
         for spec in self._current_spectra:
             if not (spec.visible and spec.loaded and spec.integrator is not None):
                 continue
@@ -1044,14 +1059,20 @@ class InspectorCanvas(QWidget):
             py = getattr(integrator, 'ppm_y_axis', None)
             if data is None or px is None or py is None:
                 continue
-            max_int = self._trace_max_cache.get(spec.spectrum_id)
-            if not max_int:
-                max_int = float(np.max(np.abs(data))) or 1.0
-                self._trace_max_cache[spec.spectrum_id] = max_int
+            spec_max = self._trace_max_cache.get(spec.spectrum_id)
+            if not spec_max:
+                spec_max = float(np.max(np.abs(data))) or 1.0
+                self._trace_max_cache[spec.spectrum_id] = spec_max
+            shared_max = max(shared_max, spec_max)
+            visible_specs.append((spec, data, px, py))
 
+        shared_max = shared_max or 1.0
+
+        idx = 0
+        for spec, data, px, py in visible_specs:
             if self._h_trace_on:
                 xarr, inten = self._horizontal_trace(data, px, py, cy)
-                yplot = self._offset_intensity(inten, max_int, self._trace_scale, y_range, cy)
+                yplot = self._offset_intensity(inten, shared_max, self._trace_scale, y_range, cy)
                 line = self._trace_line(idx); idx += 1
                 line.set_data(xarr, yplot)
                 line.set_color(spec.color); line.set_visible(True)
@@ -1059,7 +1080,7 @@ class InspectorCanvas(QWidget):
 
             if self._v_trace_on:
                 yarr, inten = self._vertical_trace(data, px, py, cx)
-                xplot = self._offset_intensity(inten, max_int, self._trace_scale, x_range, cx)
+                xplot = self._offset_intensity(inten, shared_max, self._trace_scale, x_range, cx)
                 line = self._trace_line(idx); idx += 1
                 line.set_data(xplot, yarr)
                 line.set_color(spec.color); line.set_visible(True)
@@ -1408,6 +1429,7 @@ class SpectralInspector(BaseWindow):
         self._library_panel.horizontal_trace_toggled.connect(self._on_horizontal_trace_toggled)
         self._library_panel.vertical_trace_toggled.connect(self._on_vertical_trace_toggled)
         self._library_panel.trace_scale_changed.connect(self._on_trace_scale_changed)
+        self._library_panel.export_1d_traces_requested.connect(self._on_export_1d_traces)
         self._library_panel.reset_zoom_requested.connect(self._on_reset_zoom_requested)
         self._library_panel.peak_markers_toggled.connect(self._on_peak_markers_toggled)
         self._library_panel.shift_apply_requested.connect(self._on_shift_apply_requested)
@@ -1443,6 +1465,15 @@ class SpectralInspector(BaseWindow):
         export_btn.setStyleSheet(_SECONDARY_BTN_STYLE)
         export_btn.clicked.connect(self._on_export_pdf)
         tb.addWidget(export_btn)
+
+        export_traces_btn = QPushButton('Export 1D Traces…')
+        export_traces_btn.setToolTip(
+            'Select assigned peaks and export overlaid 1D traces (4 per page) to a vector PDF'
+        )
+        export_traces_btn.setStyleSheet(_SECONDARY_BTN_STYLE)
+        export_traces_btn.clicked.connect(self._on_export_1d_traces)
+        self._export_traces_btn = export_traces_btn
+        tb.addWidget(export_traces_btn)
         tb.addSeparator()
 
         label = QLabel('  Visible spectra: ')
@@ -1982,6 +2013,62 @@ class SpectralInspector(BaseWindow):
             logger.error(f'PDF export failed: {e}')
             self.update_status(f'PDF export failed: {e}')
 
+    def _on_export_1d_traces(self):
+        """Open peak picker and export overlaid 1D traces across visible spectra to PDF."""
+        all_spectra = self._all_spectra()
+        visible_loaded = [
+            s for s in all_spectra
+            if s.visible and s.loaded and s.integrator is not None
+        ]
+        if not visible_loaded:
+            self.update_status('Nothing to export — load and show at least one spectrum first')
+            return
+
+        assigned_spectra = [
+            s for s in all_spectra
+            if any(p.assignment.strip() for p in s.peaks)
+        ]
+        if not assigned_spectra:
+            self.update_status('Attach an assigned peak list to at least one spectrum first')
+            return
+
+        dlg = Export1DTracesDialog(
+            assigned_spectra,
+            visible_count=len(visible_loaded),
+            active_id=self._active_spectrum_id,
+            parent=self,
+        )
+        if not dlg.exec():
+            return
+
+        peaks = dlg.selected_peaks()
+        if not peaks:
+            self.update_status('No peaks selected for 1D trace export')
+            return
+
+        path, _ = QFileDialog.getSaveFileName(
+            self, 'Export 1D Traces PDF', '', 'PDF files (*.pdf);;All files (*)'
+        )
+        if not path:
+            return
+        if not path.lower().endswith('.pdf'):
+            path += '.pdf'
+
+        try:
+            pages = export_1d_traces_pdf(
+                path,
+                all_spectra,
+                peaks,
+                dimension=dlg.selected_dimension(),
+                half_window_ppm=dlg.half_window_ppm(),
+            )
+            self.update_status(
+                f'Exported {len(peaks)} 1D trace(s) ({pages} page(s)): {os.path.basename(path)}'
+            )
+        except Exception as e:
+            logger.error(f'1D trace PDF export failed: {e}')
+            self.update_status(f'1D trace PDF export failed: {e}')
+
     def _on_shift_apply_requested(self, h_shift: float, n_shift: float):
         """Shift the active spectrum's peak list by the given offsets."""
         if self._active_spectrum_id is None:
@@ -2400,3 +2487,435 @@ class ContourPropagateDialog:
                 self.selected_targets(),
                 self.selected_fields(),
             )
+
+
+# 1D traces multi-page vector PDF export & peak-selection dialog
+
+def _build_1d_traces_figures(
+    spectra: List[InspectorSpectrum],
+    peaks: List[InspectorPeak],
+    dimension: str = 'f2',
+    half_window_ppm: Optional[float] = None,
+    per_page: int = TRACE_PANELS_PER_PAGE,
+) -> list:
+    """Build one Matplotlib Figure per PDF page (2×2 panels/page by default).
+
+    - Overlays all visible loaded ``spectra`` in their own colors on each peak panel.
+    - Adds a spectrum-name + matching-color legend at the top of every page.
+    - Y-axis is shared across all overlaid spectra within a single peak panel,
+      independent across different peaks, with ``y_max = max_peak_in_window * 1.30``.
+    """
+    import math
+    import numpy as np
+    from matplotlib.figure import Figure
+    from matplotlib.lines import Line2D
+
+    if dimension not in ('f2', 'f1'):
+        raise ValueError(f"Unsupported trace dimension '{dimension}' (expected 'f2' or 'f1')")
+    if per_page < 1:
+        raise ValueError('per_page must be >= 1')
+
+    visible_spectra = [
+        s for s in spectra
+        if s.visible and s.loaded and s.integrator is not None
+        and getattr(s.integrator, 'nmr_data', None) is not None
+        and getattr(s.integrator, 'ppm_x_axis', None) is not None
+        and getattr(s.integrator, 'ppm_y_axis', None) is not None
+    ]
+    if not visible_spectra or not peaks:
+        return []
+
+    if half_window_ppm is None:
+        half_window = (
+            TRACE_DEFAULT_HALF_WINDOW_F2 if dimension == 'f2' else TRACE_DEFAULT_HALF_WINDOW_F1
+        )
+    else:
+        half_window = abs(float(half_window_ppm))
+        if half_window == 0.0:
+            half_window = (
+                TRACE_DEFAULT_HALF_WINDOW_F2 if dimension == 'f2' else TRACE_DEFAULT_HALF_WINDOW_F1
+            )
+
+    ncols = 2 if per_page >= 2 else 1
+    nrows = math.ceil(per_page / ncols)
+    x_label = '¹H (ppm)' if dimension == 'f2' else '¹⁵N / ¹³C (ppm)'
+
+    legend_handles = [
+        Line2D([0], [0], color=s.color, linewidth=2.0)
+        for s in visible_spectra
+    ]
+    legend_labels = [
+        s.display_name or os.path.basename(s.file_path) or 'Spectrum'
+        for s in visible_spectra
+    ]
+    legend_ncol = min(max(len(visible_spectra), 1), 4)
+    n_legend_rows = (len(visible_spectra) + legend_ncol - 1) // legend_ncol
+    top_margin = max(0.74, 0.94 - 0.035 * n_legend_rows)
+
+    figures = []
+    for start in range(0, len(peaks), per_page):
+        chunk = peaks[start:start + per_page]
+        fig = Figure(figsize=(11.0, 8.5))
+        axes = np.asarray(fig.subplots(nrows, ncols, squeeze=False, sharey=False)).flatten()
+
+        for offset, (ax, peak) in enumerate(zip(axes, chunk)):
+            peak_num = start + offset + 1
+            label = peak.assignment.strip() or f'Peak {peak_num}'
+            if dimension == 'f2':
+                center_ppm = float(peak.ppm_x)
+                slice_ppm = float(peak.ppm_y)
+            else:
+                center_ppm = float(peak.ppm_y)
+                slice_ppm = float(peak.ppm_x)
+
+            lo = center_ppm - half_window
+            hi = center_ppm + half_window
+
+            panel_max: Optional[float] = None
+            panel_min: Optional[float] = None
+
+            for spec in visible_spectra:
+                integ = spec.integrator
+                data = integ.nmr_data
+                px = integ.ppm_x_axis
+                py = integ.ppm_y_axis
+                if dimension == 'f2':
+                    x_arr, y_arr = InspectorCanvas._horizontal_trace(data, px, py, slice_ppm)
+                else:
+                    x_arr, y_arr = InspectorCanvas._vertical_trace(data, px, py, slice_ppm)
+
+                if len(x_arr) == 0:
+                    continue
+
+                order = np.argsort(x_arr)
+                xs = np.asarray(x_arr, dtype=float)[order]
+                ys = np.asarray(y_arr, dtype=float)[order]
+
+                # Skip if spectrum chemical-shift range does not overlap the window
+                if xs[-1] < lo or xs[0] > hi:
+                    continue
+
+                # Include one sample past each window edge so the trace reaches the border
+                i0 = max(0, int(np.searchsorted(xs, lo, side='left')) - 1)
+                i1 = min(len(xs), int(np.searchsorted(xs, hi, side='right')) + 1)
+                ax.plot(
+                    xs[i0:i1], ys[i0:i1],
+                    color=spec.color, linewidth=1.1, label=spec.display_name, zorder=3,
+                )
+
+                in_win = (xs >= lo) & (xs <= hi)
+                if np.any(in_win):
+                    y_scale = ys[in_win]
+                else:
+                    nearest = int(np.argmin(np.abs(xs - center_ppm)))
+                    y_scale = ys[nearest:nearest + 1]
+
+                finite = y_scale[np.isfinite(y_scale)]
+                if len(finite) > 0:
+                    cur_max = float(np.max(finite))
+                    cur_min = float(np.min(finite))
+                    panel_max = cur_max if panel_max is None else max(panel_max, cur_max)
+                    panel_min = cur_min if panel_min is None else min(panel_min, cur_min)
+
+            ax.axhline(0.0, color='#cccccc', linestyle=':', linewidth=0.6, zorder=1)
+            ax.axvline(center_ppm, color='#888888', linestyle='--', linewidth=0.7, alpha=0.6, zorder=2)
+
+            # NMR convention: high ppm on the left, low ppm on the right
+            ax.set_xlim(hi, lo)
+
+            # Shared Y-axis across all spectra on this panel; independent across peaks;
+            # top set to max peak intensity + 30%.
+            if panel_max is None:
+                ax.set_ylim(-0.1, 1.3)
+            elif panel_max > 0:
+                y_top = panel_max * 1.30
+                if panel_min is not None and panel_min < 0:
+                    y_bottom = min(-0.05 * panel_max, panel_min * 1.10)
+                else:
+                    y_bottom = -0.05 * panel_max
+                ax.set_ylim(y_bottom, y_top)
+            elif panel_max == 0.0 and (panel_min is None or panel_min == 0.0):
+                ax.set_ylim(-0.1, 1.3)
+            else:
+                span = abs(panel_min) if panel_min else 1.0
+                ax.set_ylim((panel_min if panel_min is not None else -1.0) * 1.30, 0.05 * span)
+
+            ax.set_title(
+                f'{label}  ({peak.ppm_x:.3f}, {peak.ppm_y:.2f} ppm)',
+                fontsize=10, fontweight='bold',
+            )
+            ax.set_xlabel(x_label, fontsize=9)
+            ax.set_ylabel('Intensity', fontsize=9)
+            ax.tick_params(labelsize=8)
+            ax.ticklabel_format(axis='y', style='sci', scilimits=(-2, 4), useMathText=True)
+
+        for ax in axes[len(chunk):]:
+            ax.set_visible(False)
+
+        fig.legend(
+            legend_handles,
+            legend_labels,
+            loc='upper center',
+            bbox_to_anchor=(0.5, 0.99),
+            ncol=legend_ncol,
+            fontsize=9,
+            frameon=True,
+        )
+        fig.tight_layout(rect=[0.0, 0.0, 1.0, top_margin])
+        figures.append(fig)
+
+    return figures
+
+
+def export_1d_traces_pdf(
+    file_path: str,
+    spectra: List[InspectorSpectrum],
+    peaks: List[InspectorPeak],
+    dimension: str = 'f2',
+    half_window_ppm: Optional[float] = None,
+    per_page: int = TRACE_PANELS_PER_PAGE,
+) -> int:
+    """Export overlaid 1D traces for ``peaks`` across visible ``spectra`` to a vector PDF.
+
+    Writes 4 peaks per page (2×2) with editable TrueType text (``pdf.fonttype = 42``)
+    and a spectrum-name legend on every page. Returns the number of PDF pages written.
+    """
+    import matplotlib as mpl
+    from matplotlib.backends.backend_pdf import PdfPages
+
+    figures = _build_1d_traces_figures(
+        spectra=spectra,
+        peaks=peaks,
+        dimension=dimension,
+        half_window_ppm=half_window_ppm,
+        per_page=per_page,
+    )
+    if not figures:
+        return 0
+
+    with mpl.rc_context({'pdf.fonttype': 42, 'ps.fonttype': 42}):
+        with PdfPages(file_path) as pdf:
+            for fig in figures:
+                pdf.savefig(fig, facecolor='white', edgecolor='none')
+
+    return len(figures)
+
+
+class Export1DTracesDialog:
+    """Dialog to pick a reference assigned peak list, toggle Export Yes/No per peak,
+    choose trace dimension and ppm window, and export overlaid 1D traces to PDF.
+    """
+
+    def __init__(
+        self,
+        spectra: List[InspectorSpectrum],
+        visible_count: int = 0,
+        active_id: Optional[str] = None,
+        parent=None,
+    ):
+        from PySide6.QtWidgets import (
+            QDialog, QDialogButtonBox, QTableWidget, QTableWidgetItem,
+            QComboBox, QHeaderView, QAbstractItemView
+        )
+        self._QTableWidgetItem = QTableWidgetItem
+        self._spectra = [s for s in spectra if s.peaks]
+        self._current_peaks: List[InspectorPeak] = []
+        self._updating_table = False
+        self._last_auto_window = TRACE_DEFAULT_HALF_WINDOW_F2
+
+        self._dialog = QDialog(parent)
+        self._dialog.setWindowTitle('Export 1D Traces to PDF')
+        self._dialog.setMinimumSize(540, 460)
+
+        layout = QVBoxLayout(self._dialog)
+        layout.setSpacing(SPACING_SM)
+
+        # Reference spectrum selector
+        src_row = QHBoxLayout()
+        src_row.addWidget(QLabel('Peak list from:'))
+        self._source_combo = QComboBox()
+        for s in self._spectra:
+            n_assigned = sum(1 for p in s.peaks if p.assignment.strip())
+            self._source_combo.addItem(
+                f'{s.display_name} ({n_assigned} assigned)', s.spectrum_id
+            )
+        if active_id is not None:
+            idx = next(
+                (i for i, s in enumerate(self._spectra) if s.spectrum_id == active_id), -1
+            )
+            if idx >= 0:
+                self._source_combo.setCurrentIndex(idx)
+        self._source_combo.currentIndexChanged.connect(self._populate_table)
+        src_row.addWidget(self._source_combo, stretch=1)
+        layout.addLayout(src_row)
+
+        # Dimension + window controls
+        opt_row = QHBoxLayout()
+        opt_row.addWidget(QLabel('Dimension:'))
+        self._dim_combo = QComboBox()
+        self._dim_combo.addItem('F2 — ¹H (horizontal)', 'f2')
+        self._dim_combo.addItem('F1 — ¹⁵N / ¹³C (vertical)', 'f1')
+        self._dim_combo.currentIndexChanged.connect(self._on_dimension_changed)
+        opt_row.addWidget(self._dim_combo)
+
+        opt_row.addSpacing(SPACING_SM)
+        opt_row.addWidget(QLabel('Window (±):'))
+        self._window_spin = QDoubleSpinBox()
+        self._window_spin.setRange(0.01, 100.0)
+        self._window_spin.setDecimals(3)
+        self._window_spin.setSingleStep(0.05)
+        self._window_spin.setSuffix(' ppm')
+        self._window_spin.setValue(TRACE_DEFAULT_HALF_WINDOW_F2)
+        self._window_spin.setStyleSheet(_SPIN_STYLE)
+        opt_row.addWidget(self._window_spin)
+        opt_row.addStretch()
+        layout.addLayout(opt_row)
+
+        # Quick selection row
+        sel_row = QHBoxLayout()
+        self._select_all_btn = QPushButton('Select All (Yes)')
+        self._select_all_btn.setStyleSheet(_SECONDARY_BTN_STYLE)
+        self._select_all_btn.clicked.connect(self.select_all)
+        sel_row.addWidget(self._select_all_btn)
+
+        self._select_none_btn = QPushButton('Select None (No)')
+        self._select_none_btn.setStyleSheet(_SECONDARY_BTN_STYLE)
+        self._select_none_btn.clicked.connect(self.select_none)
+        sel_row.addWidget(self._select_none_btn)
+
+        sel_row.addStretch()
+        self._count_label = QLabel('')
+        sel_row.addWidget(self._count_label)
+        layout.addLayout(sel_row)
+
+        # Peak table with Export Yes/No checkbox per peak
+        cols = ['Export', 'Assignment', '¹H (ppm)', '¹⁵N / ¹³C (ppm)']
+        self._table = QTableWidget(0, len(cols), self._dialog)
+        self._table.setHorizontalHeaderLabels(cols)
+        self._table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self._table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        self._table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        self._table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeToContents)
+        self._table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self._table.verticalHeader().setVisible(False)
+        self._table.itemChanged.connect(self._on_item_changed)
+        layout.addWidget(self._table, stretch=1)
+
+        info = QLabel(
+            f'Overlays {visible_count} visible spectrum(s) · 4 peaks per PDF page (2×2) · '
+            f'Y max = peak max + 30%'
+        )
+        info.setStyleSheet(f'font-size: {FONT_SIZE_BODY}pt; color: gray;')
+        layout.addWidget(info)
+
+        self._btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self._ok_btn = self._btns.button(QDialogButtonBox.Ok)
+        self._ok_btn.setText('Export PDF…')
+        self._btns.accepted.connect(self._dialog.accept)
+        self._btns.rejected.connect(self._dialog.reject)
+        layout.addWidget(self._btns)
+
+        self._populate_table()
+
+    def _current_source_spectrum(self) -> Optional[InspectorSpectrum]:
+        sid = self._source_combo.currentData()
+        return next((s for s in self._spectra if s.spectrum_id == sid), None)
+
+    def _populate_table(self):
+        QTableWidgetItem = self._QTableWidgetItem
+        spec = self._current_source_spectrum()
+        self._current_peaks = list(spec.peaks) if spec is not None else []
+
+        self._updating_table = True
+        try:
+            self._table.setRowCount(len(self._current_peaks))
+            for row, peak in enumerate(self._current_peaks):
+                has_assign = bool(peak.assignment.strip())
+                exp_item = QTableWidgetItem('Yes' if has_assign else 'No')
+                exp_item.setFlags(
+                    (exp_item.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsEnabled)
+                    & ~Qt.ItemIsEditable
+                )
+                exp_item.setCheckState(Qt.Checked if has_assign else Qt.Unchecked)
+                self._table.setItem(row, 0, exp_item)
+
+                label = peak.assignment.strip() or f'Peak {row + 1} (unassigned)'
+                assign_item = QTableWidgetItem(label)
+                assign_item.setFlags(assign_item.flags() & ~Qt.ItemIsEditable)
+                self._table.setItem(row, 1, assign_item)
+
+                x_item = QTableWidgetItem(f'{peak.ppm_x:.3f}')
+                x_item.setFlags(x_item.flags() & ~Qt.ItemIsEditable)
+                x_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                self._table.setItem(row, 2, x_item)
+
+                y_item = QTableWidgetItem(f'{peak.ppm_y:.2f}')
+                y_item.setFlags(y_item.flags() & ~Qt.ItemIsEditable)
+                y_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                self._table.setItem(row, 3, y_item)
+        finally:
+            self._updating_table = False
+
+        self._update_summary()
+
+    def _on_item_changed(self, item):
+        if self._updating_table or item.column() != 0:
+            return
+        self._updating_table = True
+        try:
+            checked = item.checkState() == Qt.Checked
+            item.setText('Yes' if checked else 'No')
+        finally:
+            self._updating_table = False
+        self._update_summary()
+
+    def _on_dimension_changed(self):
+        dim = self.selected_dimension()
+        new_default = (
+            TRACE_DEFAULT_HALF_WINDOW_F2 if dim == 'f2' else TRACE_DEFAULT_HALF_WINDOW_F1
+        )
+        # Auto-switch window if still at the previous dimension's default
+        if abs(self._window_spin.value() - self._last_auto_window) < 1e-6:
+            self._window_spin.setValue(new_default)
+        self._last_auto_window = new_default
+
+    def _update_summary(self):
+        n_sel = len(self.selected_peaks())
+        n_tot = len(self._current_peaks)
+        self._count_label.setText(f'Export: {n_sel} / {n_tot} peaks')
+        self._ok_btn.setEnabled(n_sel > 0)
+
+    def set_peak_export(self, row: int, export: bool):
+        """Programmatically set Export Yes/No for ``row``."""
+        if 0 <= row < self._table.rowCount():
+            item = self._table.item(row, 0)
+            if item is not None:
+                item.setCheckState(Qt.Checked if export else Qt.Unchecked)
+
+    def select_all(self):
+        """Mark every peak in the table as Export = Yes."""
+        for row in range(self._table.rowCount()):
+            self.set_peak_export(row, True)
+
+    def select_none(self):
+        """Mark every peak in the table as Export = No."""
+        for row in range(self._table.rowCount()):
+            self.set_peak_export(row, False)
+
+    def selected_peaks(self) -> List[InspectorPeak]:
+        """Return peaks marked Export = Yes, preserving table order."""
+        selected = []
+        for row, peak in enumerate(self._current_peaks):
+            item = self._table.item(row, 0)
+            if item is not None and item.checkState() == Qt.Checked:
+                selected.append(peak)
+        return selected
+
+    def selected_dimension(self) -> str:
+        return self._dim_combo.currentData() or 'f2'
+
+    def half_window_ppm(self) -> float:
+        return float(self._window_spin.value())
+
+    def exec(self) -> bool:
+        return self._dialog.exec() == 1

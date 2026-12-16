@@ -1718,6 +1718,43 @@ class TestTraceRendering:
         colors = {ln.get_color() for ln in canvas._trace_lines if ln.get_visible()}
         assert colors == {'#ff0000', '#00ff00'}
 
+    def test_two_spectra_share_common_intensity_scale(self):
+        """A quenched spectrum whose global max dropped must NOT be rescaled taller
+        than the unquenched reference spectrum in live hover traces."""
+        import numpy as np
+        from unittest.mock import MagicMock
+        from lunaNMR.gui.dialogs.spectral_inspector import InspectorSpectrum
+
+        canvas = self._canvas()
+        px = np.linspace(4.0, 12.0, 40)
+        py = np.linspace(100.0, 132.0, 30)
+
+        # Reference spectrum: M182 = 5.0, plus a tall tag peak elsewhere = 20.0
+        d_ref = np.zeros((30, 40))
+        d_ref[10, 20] = 5.0
+        d_ref[25, 35] = 20.0
+        i_ref = MagicMock(nmr_data=d_ref, ppm_x_axis=px, ppm_y_axis=py)
+        s_ref = InspectorSpectrum(display_name='apo', color='#8c564b', integrator=i_ref, loaded=True)
+
+        # Quenched spectrum (+Gd): M182 = 2.5 (half of apo), tag peak bleached to 3.0
+        d_gd = np.zeros((30, 40))
+        d_gd[10, 20] = 2.5
+        d_gd[25, 35] = 3.0
+        i_gd = MagicMock(nmr_data=d_gd, ppm_x_axis=px, ppm_y_axis=py)
+        s_gd = InspectorSpectrum(display_name='5uM_Gd', color='#d62728', integrator=i_gd, loaded=True)
+
+        canvas.update_plot([s_ref, s_gd])
+        cy = float(py[10])
+        canvas.set_traces(horizontal=True, vertical=False)
+        canvas._draw_traces_at(float(px[20]), cy)
+
+        vis = [ln for ln in canvas._trace_lines if ln.get_visible()]
+        assert len(vis) == 2
+        # On inverted y-axis, positive peaks deflect toward lower ppm_y (cy - deflection)
+        defl_ref = cy - float(np.min(vis[0].get_ydata()))
+        defl_gd = cy - float(np.min(vis[1].get_ydata()))
+        assert defl_ref == pytest.approx(2.0 * defl_gd)
+
     def test_toggling_off_hides_all_trace_lines(self):
         canvas = self._canvas()
         canvas.update_plot([self._spec()])
@@ -1904,3 +1941,268 @@ class TestExportPdfController:
                    return_value=('/tmp/out.pdf', '')):
             insp._on_export_pdf()   # must not raise
         insp._canvas.export_pdf.assert_called_once()
+
+
+class TestExport1DTracesPdf:
+    """Tests for multi-page overlaid 1D trace extraction and vector PDF export."""
+
+    @staticmethod
+    def _make_spectrum(name, color, peak_amps, visible=True):
+        """Build a synthetic 2D spectrum (50×80) with peaks placed at given (ix, iy) indices."""
+        import numpy as np
+        from unittest.mock import MagicMock
+        from lunaNMR.gui.dialogs.spectral_inspector import InspectorSpectrum
+
+        px = np.linspace(6.0, 10.0, 81)    # 0.05 ppm step
+        py = np.linspace(105.0, 125.0, 41)  # 0.50 ppm step
+        data = np.zeros((len(py), len(px)), dtype=float)
+        for (ix, iy), amp in peak_amps.items():
+            # Small 1D profile along x and y around (ix, iy)
+            for dx in (-1, 0, 1):
+                if 0 <= ix + dx < len(px):
+                    data[iy, ix + dx] = max(data[iy, ix + dx], amp * (1.0 - 0.4 * abs(dx)))
+            for dy in (-1, 0, 1):
+                if 0 <= iy + dy < len(py):
+                    data[iy + dy, ix] = max(data[iy + dy, ix], amp * (1.0 - 0.4 * abs(dy)))
+
+        integ = MagicMock()
+        integ.nmr_data = data
+        integ.ppm_x_axis = px
+        integ.ppm_y_axis = py
+        return InspectorSpectrum(
+            display_name=name, color=color, visible=visible,
+            integrator=integ, loaded=True,
+        ), px, py
+
+    def test_overlays_visible_spectra_and_sets_independent_ymax_plus_30_percent(self):
+        from lunaNMR.gui.dialogs.spectral_inspector import (
+            InspectorPeak, _build_1d_traces_figures
+        )
+
+        # Peak 1 at index (20, 10) -> max across spectra = 250; Peak 2 at (60, 30) -> max = 1000
+        # Also put a huge distractor (9999) far outside Peak 1's ±0.25 ppm window on the same row
+        s1, px, py = self._make_spectrum(
+            'WT_0mM', '#1f77b4', {(20, 10): 100.0, (75, 10): 9999.0, (60, 30): 1000.0}
+        )
+        s2, _, _ = self._make_spectrum(
+            'WT_5mM', '#ff7f0e', {(20, 10): 250.0, (60, 30): 600.0}
+        )
+        s_hidden, _, _ = self._make_spectrum(
+            'HiddenSpec', '#2ca02c', {(20, 10): 5000.0, (60, 30): 5000.0}, visible=False
+        )
+
+        peaks = [
+            InspectorPeak(ppm_x=float(px[20]), ppm_y=float(py[10]), assignment='G12'),
+            InspectorPeak(ppm_x=float(px[60]), ppm_y=float(py[30]), assignment='A45'),
+        ]
+
+        figs = _build_1d_traces_figures(
+            [s1, s2, s_hidden], peaks, dimension='f2', half_window_ppm=0.25
+        )
+        assert len(figs) == 1
+        fig = figs[0]
+        assert len(fig.axes) == 4
+
+        ax0, ax1, ax2, ax3 = fig.axes
+        assert ax0.get_visible() and ax1.get_visible()
+        assert not ax2.get_visible() and not ax3.get_visible()
+
+        # Y-axis shared across overlaid spectra on one panel, max = peak max in window + 30%,
+        # and NOT shared between Peak 1 and Peak 2 (nor polluted by hidden spec or out-of-window peak)
+        assert ax0.get_ylim()[1] == pytest.approx(250.0 * 1.30)
+        assert ax1.get_ylim()[1] == pytest.approx(1000.0 * 1.30)
+        assert ax0.get_ylim()[1] != pytest.approx(ax1.get_ylim()[1])
+
+        # Inverted NMR X-axis centered on each peak ±0.25 ppm
+        assert ax0.get_xlim() == pytest.approx((px[20] + 0.25, px[20] - 0.25))
+        assert ax1.get_xlim() == pytest.approx((px[60] + 0.25, px[60] - 0.25))
+
+        # Two spectrum trace lines (+ 2 reference lines: y=0 and x=center)
+        trace_colors = [
+            ln.get_color() for ln in ax0.get_lines()
+            if ln.get_label() and not ln.get_label().startswith('_')
+        ]
+        assert trace_colors == ['#1f77b4', '#ff7f0e']
+
+    def test_four_per_page_pagination_and_legend_on_every_page(self, tmp_path):
+        import re
+        from lunaNMR.gui.dialogs.spectral_inspector import (
+            InspectorPeak, _build_1d_traces_figures, export_1d_traces_pdf
+        )
+
+        s1, px, py = self._make_spectrum('SpecAlpha', '#1f77b4', {(20, 10): 120.0})
+        s2, _, _ = self._make_spectrum('SpecBeta', '#d62728', {(20, 10): 80.0})
+
+        peaks = [
+            InspectorPeak(ppm_x=float(px[15 + i * 5]), ppm_y=float(py[10 + i * 2]),
+                          assignment=f'R{10 + i}HN')
+            for i in range(5)
+        ]
+
+        figs = _build_1d_traces_figures([s1, s2], peaks)
+        assert len(figs) == 2
+
+        # Page 1: all 4 subplots visible; Page 2: 1 visible, 3 hidden
+        assert sum(ax.get_visible() for ax in figs[0].axes) == 4
+        assert sum(ax.get_visible() for ax in figs[1].axes) == 1
+
+        # Every page carries the spectrum-name legend with matching line colors
+        for fig in figs:
+            assert len(fig.legends) == 1
+            leg = fig.legends[0]
+            texts = [t.get_text() for t in leg.get_texts()]
+            assert texts == ['SpecAlpha', 'SpecBeta']
+            colors = [h.get_color() for h in leg.legend_handles]
+            assert colors == ['#1f77b4', '#d62728']
+
+        # Export to disk: valid vector PDF, 2 pages, TrueType fonts, no raster images
+        out = tmp_path / 'traces.pdf'
+        pages = export_1d_traces_pdf(str(out), [s1, s2], peaks)
+        assert pages == 2
+        raw = out.read_bytes()
+        assert raw[:5] == b'%PDF-'
+        assert b'/Subtype /Image' not in raw
+        assert b'/Font' in raw
+        assert re.search(rb'/Type\s*/Pages[^>]*?/Count\s+2\b', raw, re.DOTALL) is not None
+
+    def test_f1_vertical_dimension_slices_indirect_axis(self):
+        from lunaNMR.gui.dialogs.spectral_inspector import (
+            InspectorPeak, _build_1d_traces_figures
+        )
+
+        s1, px, py = self._make_spectrum('Ref', '#1f77b4', {(30, 20): 400.0})
+        peak = InspectorPeak(ppm_x=float(px[30]), ppm_y=float(py[20]), assignment='L33')
+
+        figs = _build_1d_traces_figures([s1], [peak], dimension='f1', half_window_ppm=2.0)
+        ax = figs[0].axes[0]
+        assert ax.get_xlim() == pytest.approx((py[20] + 2.0, py[20] - 2.0))
+        assert ax.get_ylim()[1] == pytest.approx(400.0 * 1.30)
+        assert '15' in ax.get_xlabel() or '¹⁵N' in ax.get_xlabel()
+
+
+class TestExport1DTracesDialogAndController:
+    """Offscreen-Qt tests for Export1DTracesDialog and SpectralInspector._on_export_1d_traces."""
+
+    @staticmethod
+    def _ensure_app():
+        from PySide6.QtWidgets import QApplication
+        return QApplication.instance() or QApplication([])
+
+    def test_panel_export_traces_button_emits_signal(self):
+        self._ensure_app()
+        from lunaNMR.gui.dialogs.spectral_inspector import SpectrumLibraryPanel
+        panel = SpectrumLibraryPanel()
+        fired = []
+        panel.export_1d_traces_requested.connect(lambda: fired.append(True))
+        panel._export_traces_btn.click()
+        assert fired == [True]
+
+    def test_dialog_peak_yes_no_selection_and_dimension_defaults(self):
+        self._ensure_app()
+        from lunaNMR.gui.dialogs.spectral_inspector import (
+            Export1DTracesDialog, InspectorSpectrum, InspectorPeak,
+            TRACE_DEFAULT_HALF_WINDOW_F2, TRACE_DEFAULT_HALF_WINDOW_F1,
+        )
+
+        s1 = InspectorSpectrum(display_name='AssignedSpec')
+        s1.peaks = [
+            InspectorPeak(ppm_x=8.1, ppm_y=120.0, assignment='G10'),
+            InspectorPeak(ppm_x=7.9, ppm_y=118.5, assignment='A11'),
+            InspectorPeak(ppm_x=7.5, ppm_y=115.0, assignment=''),  # unassigned -> default No
+        ]
+        dlg = Export1DTracesDialog([s1], visible_count=3)
+
+        # Assigned peaks default to Yes, unassigned to No
+        assert [p.assignment for p in dlg.selected_peaks()] == ['G10', 'A11']
+        assert dlg._table.item(0, 0).text() == 'Yes'
+        assert dlg._table.item(2, 0).text() == 'No'
+
+        # Toggle first peak off -> label flips to 'No'
+        dlg.set_peak_export(0, False)
+        assert dlg._table.item(0, 0).text() == 'No'
+        assert [p.assignment for p in dlg.selected_peaks()] == ['A11']
+
+        # Select None disables Export button; Select All re-enables all 3
+        dlg.select_none()
+        assert dlg.selected_peaks() == []
+        assert not dlg._ok_btn.isEnabled()
+
+        dlg.select_all()
+        assert len(dlg.selected_peaks()) == 3
+        assert dlg._ok_btn.isEnabled()
+
+        # Dimension switch auto-updates default window unless customized
+        assert dlg.selected_dimension() == 'f2'
+        assert dlg.half_window_ppm() == pytest.approx(TRACE_DEFAULT_HALF_WINDOW_F2)
+        dlg._dim_combo.setCurrentIndex(1)
+        assert dlg.selected_dimension() == 'f1'
+        assert dlg.half_window_ppm() == pytest.approx(TRACE_DEFAULT_HALF_WINDOW_F1)
+
+    def test_controller_requires_visible_spectrum_and_assigned_peak_list(self):
+        from unittest.mock import MagicMock, patch
+        from lunaNMR.gui.dialogs.spectral_inspector import (
+            SpectralInspector, InspectorGroup, InspectorSpectrum, InspectorPeak
+        )
+
+        insp = SpectralInspector.__new__(SpectralInspector)
+        insp.groups = []
+        insp._active_spectrum_id = None
+        insp._canvas = MagicMock()
+        insp._status_bar_enabled = False
+
+        # 1. No spectra at all -> dialog not opened
+        with patch('lunaNMR.gui.dialogs.spectral_inspector.Export1DTracesDialog') as dlg_cls:
+            insp._on_export_1d_traces()
+            dlg_cls.assert_not_called()
+
+        # 2. Visible spectrum loaded, but peaks have no assignments -> dialog not opened
+        g = InspectorGroup(name='G')
+        s = InspectorSpectrum(display_name='S1', loaded=True, integrator=object())
+        s.peaks = [InspectorPeak(ppm_x=8.0, ppm_y=120.0, assignment='')]
+        g.spectra.append(s)
+        insp.groups.append(g)
+
+        with patch('lunaNMR.gui.dialogs.spectral_inspector.Export1DTracesDialog') as dlg_cls:
+            insp._on_export_1d_traces()
+            dlg_cls.assert_not_called()
+
+    def test_controller_exports_selected_peaks_and_appends_pdf_ext(self):
+        from unittest.mock import MagicMock, patch
+        from lunaNMR.gui.dialogs.spectral_inspector import (
+            SpectralInspector, InspectorGroup, InspectorSpectrum, InspectorPeak
+        )
+
+        insp = SpectralInspector.__new__(SpectralInspector)
+        insp.groups = []
+        insp._active_spectrum_id = None
+        insp._canvas = MagicMock()
+        insp._status_bar_enabled = False
+
+        g = InspectorGroup(name='G')
+        p1 = InspectorPeak(ppm_x=8.2, ppm_y=121.0, assignment='V22')
+        s1 = InspectorSpectrum(display_name='Ref', loaded=True, integrator=object(), peaks=[p1])
+        s2 = InspectorSpectrum(display_name='Titration1', loaded=True, integrator=object())
+        g.spectra.extend([s1, s2])
+        insp.groups.append(g)
+
+        fake_dlg = MagicMock()
+        fake_dlg.exec.return_value = True
+        fake_dlg.selected_peaks.return_value = [p1]
+        fake_dlg.selected_dimension.return_value = 'f2'
+        fake_dlg.half_window_ppm.return_value = 0.30
+
+        with patch('lunaNMR.gui.dialogs.spectral_inspector.Export1DTracesDialog',
+                   return_value=fake_dlg), \
+             patch('lunaNMR.gui.dialogs.spectral_inspector.QFileDialog.getSaveFileName',
+                   return_value=('/tmp/my_traces', '')), \
+             patch('lunaNMR.gui.dialogs.spectral_inspector.export_1d_traces_pdf',
+                   return_value=1) as exporter:
+            insp._on_export_1d_traces()
+
+        exporter.assert_called_once_with(
+            '/tmp/my_traces.pdf',
+            [s1, s2],
+            [p1],
+            dimension='f2',
+            half_window_ppm=0.30,
+        )
