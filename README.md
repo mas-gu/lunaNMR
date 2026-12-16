@@ -1,168 +1,164 @@
-# LunaNMR v1.0
-
-> ⚠️ Experimental and under active development. Expect instability, breaking API changes, and incomplete features. No support or warranty. Use at your own risk.
-
-**Advanced NMR Peak Analysis and Integration Suite**
+# `lunaNMR` — Automated High-Throughput 1D/2D NMR Peak Deconvolution, Series Integration & Dynamics Suite
 
 [![Python](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![CCPNmr V3](https://img.shields.io/badge/CCPNmr-V3.4.5%2B%20%7C%20V3.5-teal.svg)](docs/CCPNMR_PLUGIN_ARCHITECTURE.md)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg)](https://github.com/mas-gu/lunaNMR)
 
-PySide6/Qt6 suite for NMR peak detection, Voigt profile fitting, and integration — extended with binding-affinity (Kd / titration) fitting and protein dynamics (T₁/T₂, methyl T₂, spectral density, model-free). Focus on automation: from automatic peak detection and overlap-aware multi-peak fitting through end-to-end batch processing of multi-spectrum datasets.
+`lunaNMR` is an automated 1D and 2D biomolecular NMR peak detection, simultaneous 2D Voigt multi-peak deconvolution (`PS2D`), and series-integration suite built for quantitative **`in-cyclo NMR`** reaction time-courses, ligand binding titrations ($K_d$), CEST / chemical-exchange plane quantification, and multi-field protein relaxation dynamics. It bridges directly into **CCPNmr AnalysisAssign V3**, includes built-in **$K_d$** and **DynamiXs** ($T_1$, $T_2$, $T_{1\rho}$, $^{13}\text{CH}_3$ methyl-$T_2$, hetNOE, spectral density, Lipari-Szabo model-free) fitting engines, and exports calibrated intensities and 1-$\sigma$ noise uncertainties ready for **[ChemEx](https://github.com/gbouvignies/ChemEx)** and downstream kinetic/MCMC modelling pipelines.
 
-🌐 **[Landing page →](https://mas-gu.github.io/lunaNMR/)**
+🌐 **[Documentation & Landing Page →](https://mas-gu.github.io/lunaNMR/)** | 🔌 **[CCPNmr V3 Plugin Architecture →](docs/CCPNMR_PLUGIN_ARCHITECTURE.md)** | 📖 **[Headless CLI Reference →](docs/CLI.md)**
 
 ---
 
-## Screenshots
+## Quantitative NMR Workflow
+
+```mermaid
+flowchart LR
+    A["Bruker / NMRPipe / SPARKY<br/>or CCPNmr V3 SpectrumGroup"] --> B["lunaNMR Peak Tracking & Deconvolution<br/>(2D Simultaneous PS2D Voigt + 1D Region Sum)"]
+    B --> C["Built-in DynamiXs Relaxation<br/>& Global Kd Titration Engines"]
+    B --> D["Direct Export to ChemEx (.out),<br/>CCPNmr DataTables & Kinetic Pipelines"]
+```
+
+```
+[Bruker / NMRPipe / SPARKY / CCPNmr V3 SpectrumGroup]
+                         │
+                         ▼
+[lunaNMR Automated Peak Tracking, 2D PS2D Voigt Deconvolution & 1D Series Integration]
+            │                                            │
+            ▼                                            ▼
+[Built-in DynamiXs (T1/T2/T1ρ/Methyl-T2/Model-Free)   [Calibrated Intensity & Noise Tables for
+ & Global/Per-Residue Kd Titration Fitting]            ChemEx (CEST/CPMG) & Kinetic/MCMC Scripts]
+```
+
+---
+
+## Quickstart (Editable Install, 1D Series Demo & CCPNmr V3 Setup)
+
+```bash
+git clone https://github.com/mas-gu/lunaNMR.git && cd lunaNMR
+pip install -e ".[dev,ccpn]"                                  # editable install (keeps sibling modules/ active)
+python3 examples/quickstart_series_integration.py             # <1 s 1D reaction time-series integration -> CSV + plot
+```
+
+```python
+from ccpn_plugin import export_cest_for_chemex, extract_timeseries_from_ccpn_project
+
+tidy_df = extract_timeseries_from_ccpn_project(ccpn_project=project, spectrum_group_pid="SG:CEST_25Hz")
+export_cest_for_chemex(tidy_df, output_dir="exports/chemex_25Hz", observable="height")
+```
+
+- **CCPNmr AnalysisAssign V3 Plugin & Macro Bridge:** See **[docs/CCPNMR_PLUGIN_ARCHITECTURE.md](docs/CCPNMR_PLUGIN_ARCHITECTURE.md)** to link the docked `LunaNMR Peak Fitting` plugin (`~/.ccpn/plugins/lunanmr_ps2d`) or run `ccpn_plugin.lunanmr_ccpn_bridge` on open `SpectrumGroup` / NEF tables.
+- **Interactive PySide6/Qt6 GUI & Verifier:** Run `python3 lunaNMR/validation/verify_installation.py` and launch the desktop suite with `python3 launch_lunaNMR.py` (requires **numba** and **PySide6**).
+- **Important install note:** Run `lunaNMR` from its clone, or install the clone in editable mode (`pip install -e .`). A regular `pip install .` is not supported: it copies the `lunaNMR` package without the `modules/` folder beside it, where DynamiXs, Kd / titration, and 1D integration live. Full details: **[docs/INSTALLATION.md](docs/INSTALLATION.md)**.
+
+---
+
+## Core Capabilities
+
+- **Simultaneous 2D Multi-Peak Voigt Deconvolution (`PS2D`)**: Agglomerative linewidth-metric overlap clustering automatically routes crowded 2D cross-peaks ($^{15}\text{N}$-HSQC/TROSY, $^{13}\text{C}$-methyl HMQC) to staged 2D Levenberg-Marquardt Voigt fitting with parameter normalization and analytical Jacobians (~2.7× parallel speedup).
+- **1D & 2D Reaction Time-Series Integration (`in-cyclo NMR` & CEST)**: Competitive linewidth-bounded 1D peak tracking (`modules/integration_1d_v1o0`, Bruker `NS`/`RG` scaling, segmented-MAD noise, conserved region-sum integration) and 2D cascade/reference series tracking (`series_analysis_tidy.csv`, `peak_intensity_matrix.csv`, `peak_volume_matrix.csv`) for downstream kinetic/MCMC scripts and **[ChemEx](https://github.com/gbouvignies/ChemEx)** CEST/CPMG exchange fitting.
+- **CCPNmr AnalysisAssign V3 Interoperability** ([docs/CCPNMR_PLUGIN_ARCHITECTURE.md](docs/CCPNMR_PLUGIN_ARCHITECTURE.md)): Quantifies 1D ($^{31}\text{P}$ / $^1\text{H}$) and 2D `SpectrumGroup` series without requiring full 3D backbone assignments, converts CCPNmr's `noiseLevel / 3.5` contour floor to 1-$\sigma$ noise uncertainties, reads NEF and PeakList exports, and writes ChemEx `.out` profiles and CCPNmr `DataTable` summaries.
+- **Multi-Field Relaxation Dynamics (`DynamiXs`)**: $T_1$, $T_2$, per-residue tilt-corrected $T_{1\rho} \to R_2$, Tugarinov-Kay bi-exponential $^{13}\text{CH}_3$ methyl-$T_2$ (fitted in the non-degenerate $(A, T_{2,\text{avg}}, \Delta T_2)$ basis), $^{15}\text{N}$ hetNOE, reduced spectral density mapping, and Lipari-Szabo model-free analysis.
+- **Binding Affinity ($K_d$ / Titration)**: Cancellation-free quadratic 1:1 CSP isotherms and plateau-aware intensity-decay global shared-$K_d$ fitting with residual-bootstrap cross-checks.
+- **Rigorous Fit Diagnostics & Visual Inspection**: Every 2D fit reports bound-pinning flags (`position_pinned`, `intensity_pinned`) and `detection_sigma` alongside $R^2$ so downstream models distinguish true decay to zero from bound-clamped cluster artefacts; `SpectralInspector` exports publication-ready vector 2D contour and multi-page overlaid 1D trace PDFs.
+
+---
+
+## Interface & Deconvolution Previews
 
 <div align="center">
- LunaNMR interface <br>
+ LunaNMR main workspace <br>
   <img width="776" height="494" alt="luna_interface" src="https://github.com/user-attachments/assets/21e991e3-e622-4e60-8d32-c3b6ccd6d365" />
 </div>
 
 <div align="center">
- Series integration <br>
+ Multi-spectrum series integration <br>
 <img width="405" height="494" alt="serie_integration" src="https://github.com/user-attachments/assets/1b71dcea-e2a6-46d8-ad68-e29f8049ef71" />
 </div>
 
 <div align="center">
- Individual-peak fitting vs volume integration <br>
+ Individual-peak Voigt fitting vs volume integration <br>
 <img width="776" height="494" alt="individualpeak" src="https://github.com/user-attachments/assets/899ef2f6-3f1c-42aa-87c4-3b4b3702de66" />
 </div>
 
 <div align="center">
- Multi-peak fitting vs volume integration <br>
+ Simultaneous 2D multi-peak deconvolution vs volume integration <br>
 <img width="776" height="494" alt="multipeaks" src="https://github.com/user-attachments/assets/163800b4-081c-42e3-988f-ad015242c306" />
 </div>
 
 ---
 
-## Features
+## Headless CLI & MCP Server (Scriptable & Agent-Ready)
 
-- **Voigt fitting**: Gaussian + Lorentzian lineshapes, multi-peak deconvolution with simultaneous fitting of overlapping peaks.
-- **2D simultaneous multi-peak fitting (PS2D)**: closely-spaced peaks auto-routed to 2D Levenberg-Marquardt deconvolution.
-- **Peak detection**: S/N or contour threshold peak picking, per sign (negative peaks are kept), no manual seeding required.
-- **Quality assessment**: R², covariance-based uncertainties (bootstrap for Kd fits), color-coded markers — plus per-peak flags for what R² cannot see: a fit that stopped on a position or intensity bound, and a peak below the detection floor.
-- **Series workflows**: relaxation (T₁, T₂, hetNOE), titration, and multi-spectrum (temperature/pH) processing with automated peak tracking.
-- **Kd / titration**: CSP (quadratic 1:1 isotherm) and intensity-decay binding fits.
-- **Dynamics (DynamiXs)**: T₁/T₂, methyl T₂ (bi-exponential), T₁ρ, spectral density, model-free.
-- **1D integration**: peak picking on a 1D spectrum, then height / region-sum / Voigt-area measurement across a series.
-- **Parallel processing**: two-pass cluster-based, ~2.7× speedup on large peak lists; sequential mode runs the same pipeline in process and gives identical results.
-- **Headless CLI**: `python -m lunaNMR` — every analysis is scriptable with no display. Subcommand reference: [docs/CLI.md](docs/CLI.md).
-- **MCP server** (optional): lets an AI app such as Claude Code run every analysis the CLI offers (diagnose, series, Kd, T1/T2, model-free, hetNOE, 1D integration, project bundles) on your machine through typed tools, confined to one data folder. Setup: [docs/MCP.md](docs/MCP.md).
+Every quantitative workflow is scriptable headlessly via `python -m lunaNMR` (or `lunanmr` after `pip install -e .`), emitting deterministic JSON envelopes (`--format json`) and pre-flight validation (`--dry-run`):
 
-**File formats**: Bruker TopSpin (`.2ii`, `.2rr`), Varian/Agilent (`.fid`, `.ft`), NMRPipe (`.ft`, `.pipe`), SPARKY (`.ucsf`). Export: CSV, JSON, PNG, PDF, SVG, EPS.
-
----
-
-## Quick Start
-
-```bash
-git clone https://github.com/mas-gu/lunaNMR.git
-cd lunaNMR
-
-pip install -r requirements.txt                          # dependencies
-python3 lunaNMR/validation/verify_installation.py        # verify
-python3 launch_lunaNMR.py                                 # GUI (starts the LunaNMR main window)
-python -m lunaNMR --help                                  # headless CLI
-pip install -e .                                          # optional: run from any folder, adds the `lunanmr` command
-pip install -e ".[mcp]" && lunanmr-mcp --check            # optional: MCP server (Python 3.10+)
-```
-
-Requires **numba** (2D multi-peak fitting) and **PySide6** (GUI).
-
-**Run LunaNMR from its clone, or install the clone in editable mode (`pip install -e .`).** A regular `pip install .` is not supported: it copies the `lunaNMR` package without the `modules/` folder beside it, where DynamiXs, Kd / titration and 1D integration live. Details: [docs/INSTALLATION.md](docs/INSTALLATION.md).
-
----
-
-## Driving LunaNMR from an Agent
-
-Every analysis the GUI performs is reachable through one headless CLI, built to be run by an AI
-coding agent as well as by hand: `--format json` puts a single summary object on stdout,
-`--dry-run` validates inputs and prints the plan, and exit codes are fixed.
-
-| Subcommand | Does |
+| Subcommand | Capability |
 |---|---|
-| `diagnose` | Read-only pre-flight: peak-list registration, capture rate, delay parsing, hetNOE plane identity, cross-experiment residue sets |
-| `series` | Fit a relaxation series or titration (`--params` takes a tuning JSON) |
-| `dynamixs t1t2` / `methyl-t2` / `t1rho` / `hetnoe` / `density` / `modelfree` | Relaxation analyses |
-| `kd`, `export kd` | Kd titration (CSP / intensity) and its figures |
-| `integrate-1d` | 1D peak integration across a series |
-| `peaks shift` | Apply the registration offset `diagnose` measured |
-| `project build` / `inventory` / `export` / `remove` | Build a `.lunaNMR` bundle from a run folder; inspect, copy out, or prune one |
-| `batch` | Folder-wide detect + fit |
+| `diagnose` | Read-only pre-flight: peak-list registration offset, capture rate, delay parsing, hetNOE plane identity, residue intersection |
+| `series` | Automated multi-spectrum time-course, relaxation, CEST, or titration tracking (`series_analysis_tidy.csv` + matrices) |
+| `dynamixs t1t2` / `methyl-t2` / `t1rho` / `hetnoe` / `density` / `modelfree` | Multi-field relaxation & Lipari-Szabo model-free dynamics |
+| `kd`, `export kd` | Global and per-residue $K_d$ titration fitting (CSP & intensity) and vector PDF reports |
+| `integrate-1d` | 1D time-series peak integration across Bruker TopSpin (`1r`) and NMRPipe (`ft1`) folders |
+| `peaks shift` | Rigid 1H / indirect peak-list registration correction |
+| `project build` / `inventory` / `export` / `remove` | Self-contained `.lunaNMR` project bundle management |
+| `batch` | Folder-wide threshold detection and 2D PS2D Voigt fitting |
 
-Start with **[AGENTS.md](AGENTS.md)**, then:
-
-- [docs/CLI_AGENT.md](docs/CLI_AGENT.md) — the machine contract: JSON output shapes, exit codes, input/output file shapes, and the gotchas.
-- [docs/CLI_AGENTS_DEEP/](docs/CLI_AGENTS_DEEP/) — step-by-step guides (playbooks) and prompts for relaxation and affinity, with the physical QC bands.
-
-An AI app that speaks MCP (Claude Code, Claude Desktop) can use the same analyses as typed tools through the optional server instead of a shell: [docs/MCP.md](docs/MCP.md).
-
-Most failure modes here exit 0 rather than raising: a wrong peak list gives zero heights,
-a mislabelled concentration unit gives a confident Kd wrong by a constant factor, and a fit
-pinned on a bound reports a plausible height at a healthy R². Run `diagnose` before
-anything else, and gate residues on the flags in `series_analysis_tidy.csv`, not on R².
+- **CLI & Agent References:** Start with **[AGENTS.md](AGENTS.md)**, **[docs/CLI.md](docs/CLI.md)**, **[docs/CLI_AGENT.md](docs/CLI_AGENT.md)**, and the domain runbooks in **[docs/CLI_AGENTS_DEEP/](docs/CLI_AGENTS_DEEP/)**.
+- **Optional MCP Server (Python 3.10+):** `pip install -e ".[mcp]" && lunanmr-mcp --check` exposes 19 sandboxed tools confined to a data root — see **[docs/MCP.md](docs/MCP.md)**.
 
 ---
 
-## Package Structure
+## Repository Layout
 
 ```
 lunaNMR/
-├── launch_lunaNMR.py          # GUI launcher (starts the Qt app)
+├── launch_lunaNMR.py              # PySide6/Qt6 desktop launcher
 ├── lunaNMR/
-│   ├── cli.py / __main__.py   # headless CLI (python -m lunaNMR)
-│   ├── core/                  # integrator (peak detection), Voigt fitter, PS2D, parallel processor
-│   ├── gui/                   # PySide6/Qt6 interface
-│   ├── processors/            # single/multi-spectrum workflows
-│   ├── batch_processing/      # CLI batch automation
-│   ├── integrators/           # specialized integrators
-│   ├── utils/                 # parameters, project bundles, output routing
-│   └── validation/            # installation verification + `diagnose` pre-flight checks
+│   ├── cli.py / __main__.py       # Headless CLI (python -m lunaNMR / lunanmr)
+│   ├── core/                      # PS2D 2D Voigt deconvolver, detector, parallel cluster engine
+│   ├── processors/                # Single- and multi-spectrum tracking workflows
+│   ├── gui/                       # Qt6 main window, Multi-Spectrum Overlay & Spectral Inspector
+│   ├── mcp/                       # Optional Model Context Protocol server (lunanmr-mcp)
+│   ├── utils/ & validation/       # Noise/quality rules, .lunaNMR bundles, `diagnose` pre-flight
+├── ccpn_plugin/
+│   └── lunanmr_ccpn_bridge.py     # CCPNmr AnalysisAssign V3 SpectrumGroup / NEF / ChemEx bridge
 ├── modules/
-│   ├── dynamiXs_v2o0/         # DynamiXs (dynamics) + Kd / titration
-│   └── integration_1d_v1o0/   # 1D peak integration across a series
-├── AGENTS.md                  # entry point for agents driving the CLI
-└── docs/                      # CLI.md, CLI_AGENT.md, CLI_AGENTS_DEEP/, ARCHITECTURE.md, ALGORITHMS.md, guide
+│   ├── dynamiXs_v2o0/             # Multi-field relaxation dynamics & Kd titration engines
+│   └── integration_1d_v1o0/       # Standalone 1D reaction series integrator
+├── examples/
+│   └── quickstart_series_integration.py  # <1 s 1D reaction time-series integration demo
+├── docs/                          # Architecture, CCPNmr plugin, CLI & algorithm guides
+└── CITATION.cff                   # Software & methodology citation metadata
 ```
 
 ---
 
-## Scientific Background
-
-- **Voigt function**: convolution of Gaussian (instrumental) and Lorentzian (natural linewidth) components; multi-peak deconvolution with constraints.
-- **Peak detection**: local extrema beyond an S/N or contour threshold, with sub-point position refinement; overlapping peaks grouped by agglomerative clustering.
-- **Optimization**: Levenberg-Marquardt with parameter normalization.
-- **Uncertainty**: bootstrap and covariance-based error estimation.
-
----
-
-## Contributing
+## Testing
 
 ```bash
-python3 -m venv dev_env && source dev_env/bin/activate   # or dev_env\Scripts\activate on Windows
-pip install -r requirements.txt
-pip install pytest                                       # the test runner; requirements.txt does not install it
+pip install -e ".[dev]"
 QT_QPA_PLATFORM=offscreen python -m pytest \
-    tests/ modules/dynamiXs_v2o0/tests/ modules/integration_1d_v1o0/tests/ -q   # all three test roots, headless
+    tests/ modules/dynamiXs_v2o0/tests/ modules/integration_1d_v1o0/tests/ -q
 ```
-
-Fork → feature branch → add tests → PR. PEP 8, NumPy-style docstrings.
 
 ---
 
 ## Citation
 
+If you use `lunaNMR` in your research, please cite the software ([CITATION.cff](CITATION.cff)) and the associated methodology article:
+
+> Mas, G. & Hiller, S. Mechanism of ATP hydrolysis in the Hsp70 BiP nucleotide-binding domain. *Nature Communications* **16**, 5086 (2025). https://doi.org/10.1038/s41467-025-60343-x
+
 ```bibtex
-@software{lunaNMR2025,
-  title = {LunaNMR: Advanced NMR Peak Analysis and Integration Suite},
-  author = {LunaNMR Contributors},
-  year = {2025},
-  version = {1.1},
-  url = {https://github.com/mas-gu/lunaNMR},
-  license = {MIT}
+@article{MasHiller2025,
+  title   = {Mechanism of {ATP} hydrolysis in the {Hsp70} {BiP} nucleotide-binding domain},
+  author  = {Mas, Guillaume and Hiller, Sebastian},
+  journal = {Nature Communications},
+  volume  = {16},
+  pages   = {5086},
+  year    = {2025},
+  doi     = {10.1038/s41467-025-60343-x}
 }
 ```
 
